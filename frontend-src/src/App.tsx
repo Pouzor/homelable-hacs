@@ -48,10 +48,11 @@ import { useAuthStore } from '@/stores/authStore'
 import { selectInterfaceIsLight, useThemeStore } from '@/stores/themeStore'
 import { canvasApi, designsApi } from '@/api/client'
 import { hydrateCanvasPayload } from '@/utils/canvasPayload'
+import { decideCanvasLoad } from '@/utils/canvasLoadDecision'
 import { demoNodes, demoEdges } from '@/utils/demoData'
 import { useStatusPolling } from '@/hooks/useStatusPolling'
 import { useRackStore } from '@/rack/store'
-import type { NodeData, EdgeData, NodeType, DesignType } from '@/types'
+import type { NodeData, EdgeData, NodeType, DesignType, CustomStyleDef } from '@/types'
 
 const STANDALONE = import.meta.env.VITE_STANDALONE === 'true'
 const STANDALONE_STORAGE_KEY = 'homelable_canvas'
@@ -106,6 +107,9 @@ export default function App() {
   const [editEdgeId, setEditEdgeId] = useState<string | null>(null)
   const [scanConfigOpen, setScanConfigOpen] = useState(false)
   const [exportModalOpen, setExportModalOpen] = useState(false)
+  // True while the last canvas load failed. Drives the error banner and keeps
+  // a real failure from being masked by the demo canvas.
+  const [loadError, setLoadError] = useState(false)
 
   // Declare handleSave before the Ctrl+S effect so it is in scope.
   // Returns true on success, false on failure — the design-switch effect relies
@@ -152,24 +156,40 @@ export default function App() {
   useEffect(() => { handleSaveRef.current = handleSave }, [handleSave])
 
   const loadCanvasFromApi = useCallback(async (designId?: string) => {
+    let res
     try {
-      const res = await canvasApi.load(designId)
-      const hydrated = hydrateCanvasPayload(res.data)
-      if (hydrated) {
-        if (hydrated.themeId) setTheme(hydrated.themeId)
-        if (hydrated.customStyle) setCustomStyle(hydrated.customStyle)
-        // Clear when the target design has no floor plan, so it doesn't bleed
-        // across canvases when switching designs.
-        setFloorMap(hydrated.floorMap)
-        loadCanvas(hydrated.nodes, hydrated.edges)
-      } else {
-        setFloorMap(null)
-        loadCanvas(demoNodes, demoEdges)
-      }
+      res = await canvasApi.load(designId)
     } catch {
+      // The integration errored or is unreachable. Surface it and STOP — never
+      // fall back to the demo, which would hide the failure behind what looks
+      // like a fresh install. The on-screen canvas is left untouched.
+      setLoadError(true)
+      toast.error('Could not load canvas — Homelable integration not responding')
+      return
+    }
+    const hydrated = hydrateCanvasPayload(res.data)
+    const mode = decideCanvasLoad(hydrated !== null, res.data.initialized === true)
+    if (mode === 'real' && hydrated) {
+      if (hydrated.themeId) setTheme(hydrated.themeId)
+      if (hydrated.customStyle) setCustomStyle(hydrated.customStyle)
+      // Clear when the target design has no floor plan, so it doesn't bleed
+      // across canvases when switching designs.
+      setFloorMap(hydrated.floorMap)
+      loadCanvas(hydrated.nodes, hydrated.edges)
+    } else if (mode === 'empty') {
+      // Initialized but no nodes: the user cleared this canvas on purpose —
+      // keep it empty instead of re-seeding the demo.
+      const savedTheme = res.data.viewport?.theme_id
+      if (savedTheme) setTheme(savedTheme)
+      if (res.data.custom_style) setCustomStyle(res.data.custom_style as CustomStyleDef)
+      setFloorMap(null)
+      loadCanvas([], [])
+    } else {
+      // Brand-new, never-saved canvas: seed the demo.
       setFloorMap(null)
       loadCanvas(demoNodes, demoEdges)
     }
+    setLoadError(false)
   }, [loadCanvas, setTheme, setCustomStyle, setFloorMap])
 
   /**
@@ -194,10 +214,22 @@ export default function App() {
         loadCanvas(demoNodes, demoEdges)
       }
     } catch {
-      // If the WS call fails, fall back to demo data so the canvas isn't blank.
-      loadCanvas(demoNodes, demoEdges)
+      // The integration errored or is unreachable — surface it. Do NOT seed the
+      // demo: that would hide a real failure behind a fake "new install" canvas.
+      setLoadError(true)
+      toast.error('Could not reach the Homelable integration — check Home Assistant and retry')
     }
   }, [setDesigns, setActiveDesign, loadAnyDesign, activeDesignId, loadCanvas])
+
+  // Keep a ref so the retry button always calls the latest loader.
+  const loadDesignsAndCanvasRef = useRef(loadDesignsAndCanvas)
+  useEffect(() => { loadDesignsAndCanvasRef.current = loadDesignsAndCanvas }, [loadDesignsAndCanvas])
+
+  // Retry a failed load from the error banner.
+  const handleRetryLoad = useCallback(() => {
+    setLoadError(false)
+    void loadDesignsAndCanvasRef.current()
+  }, [])
 
   // Load canvas on auth (or immediately in standalone mode)
   useEffect(() => {
@@ -219,10 +251,9 @@ export default function App() {
       return
     }
     if (!isAuthenticated) return
-    loadDesignsAndCanvas()
-    // Only on auth change, not design change — the switch effect below handles
-    // reloading when the active design changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Through the ref: only on auth change, not design change — the switch
+    // effect below handles reloading when the active design changes.
+    void loadDesignsAndCanvasRef.current()
   }, [isAuthenticated, loadCanvas, setTheme, setCustomStyle])
 
   // Reload canvas when the active design changes (after the initial load).
@@ -679,6 +710,21 @@ export default function App() {
               </Suspense>
             ) : (
             <>
+            {loadError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+              >
+                <span>Homelable integration not responding — the canvas could not be loaded.</span>
+                <button
+                  type="button"
+                  onClick={handleRetryLoad}
+                  className="rounded border border-destructive/40 px-2 py-0.5 hover:bg-destructive/20"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             <Toolbar
               onSave={handleSave}
               onAutoLayout={handleAutoLayout}

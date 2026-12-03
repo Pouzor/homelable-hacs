@@ -75,6 +75,50 @@ async def test_create_design_starts_with_empty_canvas(coord) -> None:  # noqa: A
     assert (await coord.get_canvas(design["id"]))["nodes"] == []
 
 
+async def test_seeded_default_canvas_is_not_initialized(coord) -> None:  # noqa: ANN001
+    # A brand-new install: the panel shows the demo only for this case.
+    default = (await coord.list_designs())[0]
+    canvas = await coord.get_canvas(default["id"])
+    assert canvas["nodes"] == []
+    assert canvas["initialized"] is False
+
+
+async def test_saving_an_empty_canvas_marks_it_initialized(coord) -> None:  # noqa: ANN001
+    # The user deleted every node and saved: a reload must keep it empty, not
+    # bring the demo back (homelable discussion #650).
+    default = (await coord.list_designs())[0]
+    await coord.save_canvas({"nodes": [], "edges": [], "viewport": {}}, default["id"])
+    canvas = await coord.get_canvas(default["id"])
+    assert canvas["nodes"] == []
+    assert canvas["initialized"] is True
+
+
+async def test_initialized_survives_a_reload_from_the_store(
+    hass: HomeAssistant, coord  # noqa: ANN001
+) -> None:
+    default = (await coord.list_designs())[0]
+    await coord.save_canvas({"nodes": [], "edges": [], "viewport": {}}, default["id"])
+    await hass.async_block_till_done()
+
+    reloaded = HomelableCoordinator(hass, _mock_entry())
+    assert (await reloaded.get_canvas(default["id"]))["initialized"] is True
+
+
+async def test_created_and_copied_designs_are_initialized(coord) -> None:  # noqa: ANN001
+    # Made on purpose, so they open empty instead of on the demo.
+    created = await coord.create_design("Second")
+    assert (await coord.get_canvas(created["id"]))["initialized"] is True
+    default = (await coord.list_designs())[0]
+    copied = await coord.copy_design(default["id"], "Copy")
+    assert (await coord.get_canvas(copied["id"]))["initialized"] is True
+
+
+async def test_legacy_canvas_migrates_as_initialized(coord) -> None:  # noqa: ANN001
+    await coord.canvas_store.async_save({"nodes": [], "edges": [], "viewport": {}})
+    default = (await coord.list_designs())[0]
+    assert (await coord.get_canvas(default["id"]))["initialized"] is True
+
+
 async def test_canvases_are_isolated_per_design(coord) -> None:  # noqa: ANN001
     default = (await coord.list_designs())[0]
     second = await coord.create_design("Second")
@@ -388,3 +432,5 @@ async def test_ws_save_and_get_canvas_with_design_id(
     )
     msg = await client.receive_json()
     assert [n["id"] for n in msg["result"]["nodes"]] == ["n9"]
+    # The panel reads this flag to tell a cleared canvas from a brand-new one.
+    assert msg["result"]["initialized"] is True

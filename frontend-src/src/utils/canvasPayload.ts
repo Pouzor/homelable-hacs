@@ -24,6 +24,8 @@ export interface CanvasPayload {
   edges: object[]
   viewport?: { theme_id?: ThemeId; floor_map?: FloorMapConfig } & Record<string, unknown>
   custom_style?: object | null
+  /** True once the canvas is the user's (saved, created or copied) — see `decideCanvasLoad`. */
+  initialized?: boolean
 }
 
 export interface HydratedCanvas {
