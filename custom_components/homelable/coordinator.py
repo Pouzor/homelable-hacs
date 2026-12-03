@@ -85,6 +85,11 @@ from .documents import DocumentManager
 _LOGGER = logging.getLogger(__name__)
 
 _EMPTY_CANVAS = {"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}}
+# Set on a design's stored canvas once the user has made it theirs: saved it
+# (even empty), created the design, or copied it. The panel shows the demo only
+# for a canvas without it, so a canvas cleared on purpose stays empty. The
+# default design seeded on first use is left without it — that is a new user.
+CANVAS_INITIALIZED_KEY = "initialized"
 _EMPTY_PENDING: dict[str, Any] = {"devices": []}
 
 # Inventory row fields a user may edit (update_pending) or seed on a manual add.
@@ -662,6 +667,9 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 DEFAULT_DESIGN_NAME, DEFAULT_DESIGN_ICON, DEFAULT_DESIGN_TYPE
             )
             designs = [default]
+            if legacy_canvas is not None:
+                # A legacy blob was saved by the user: it is theirs, not new.
+                legacy_canvas[CANVAS_INITIALIZED_KEY] = True
             canvases = {
                 default["id"]: legacy_canvas or copy.deepcopy(_EMPTY_CANVAS)
             }
@@ -888,6 +896,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
         new_canvas = copy.deepcopy(src_canvas)
         new_canvas["nodes"] = new_nodes
         new_canvas["edges"] = new_edges
+        new_canvas[CANVAS_INITIALIZED_KEY] = True
 
         self._designs.append(design)
         self._canvases[design["id"]] = new_canvas
@@ -910,7 +919,11 @@ class HomelableCoordinator(DataUpdateCoordinator):
         assert self._designs is not None and self._canvases is not None
         design = self._new_design(name, icon, design_type)
         self._designs.append(design)
-        self._canvases[design["id"]] = copy.deepcopy(_EMPTY_CANVAS)
+        # Created on purpose, so it opens empty rather than on the demo.
+        self._canvases[design["id"]] = {
+            **copy.deepcopy(_EMPTY_CANVAS),
+            CANVAS_INITIALIZED_KEY: True,
+        }
         await self._save_designs()
         await self._save_canvases()
         return design
@@ -1251,6 +1264,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
         return {
             **stored,
             "nodes": [self._hydrated(n, rows) for n in stored.get("nodes", [])],
+            CANVAS_INITIALIZED_KEY: stored.get(CANVAS_INITIALIZED_KEY) is True,
         }
 
     async def save_canvas(
@@ -1341,6 +1355,9 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 edited.add(node.get("id"))
             inventory_sync.strip_facts(node)
         self._reconcile_node_timestamps(canvas, prior, edited)
+        # Any save — an empty one included — marks the canvas as the user's, so
+        # clearing it on purpose no longer brings the demo back on reload.
+        canvas[CANVAS_INITIALIZED_KEY] = True
         self._canvases[did] = canvas
         await self._save_canvases()
         approved = any(

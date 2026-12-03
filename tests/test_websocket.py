@@ -45,6 +45,7 @@ async def test_get_canvas_returns_default(
         "nodes": [],
         "edges": [],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
+        "initialized": False,
     }
 
 
