@@ -34,6 +34,14 @@ describe('sourceBuckets', () => {
     expect([...sourceBuckets(device({ discovery_source: 'proxmox' }))]).toEqual(['proxmox'])
   })
 
+  it('buckets UniFi gear and clients under one unifi bucket', () => {
+    expect([...sourceBuckets(device({ discovery_sources: ['unifi'] }))]).toEqual(['unifi'])
+    expect([...sourceBuckets(device({ discovery_sources: ['unifi-client'] }))]).toEqual(['unifi'])
+    expect(orderedSources(device({ discovery_sources: ['unifi-client', 'arp', 'proxmox'] }))).toEqual(
+      ['ip', 'proxmox', 'unifi'],
+    )
+  })
+
   it('buckets ZHA-discovered devices as zigbee', () => {
     expect([...sourceBuckets(device({ discovery_source: 'zha' }))]).toEqual(['zigbee'])
     expect([...sourceBuckets(device({ discovery_sources: ['zha'] }))]).toEqual(['zigbee'])

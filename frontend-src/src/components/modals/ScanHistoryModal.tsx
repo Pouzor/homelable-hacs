@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { RefreshCw, X, Loader2, StopCircle, Clock, ScanLine, Network, RadioTower, Server, Inbox } from 'lucide-react'
+import { RefreshCw, X, Loader2, StopCircle, Clock, ScanLine, Network, RadioTower, Server, Wifi, Inbox } from 'lucide-react'
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { scanApi } from '@/api/client'
@@ -23,12 +23,13 @@ interface ScanHistoryModalProps {
   onClose: () => void
 }
 
-type KindFilter = 'all' | 'ip' | 'zigbee' | 'zwave' | 'proxmox'
+type RunKind = 'ip' | 'zigbee' | 'zwave' | 'proxmox' | 'unifi'
+type KindFilter = 'all' | RunKind
 type StatusFilter = 'all' | 'running' | 'done' | 'error' | 'cancelled'
 
 /** Normalise a ScanRun.kind into one of the known display kinds. */
-function runKind(kind: string | undefined): 'ip' | 'zigbee' | 'zwave' | 'proxmox' {
-  return kind === 'zigbee' ? 'zigbee' : kind === 'zwave' ? 'zwave' : kind === 'proxmox' ? 'proxmox' : 'ip'
+function runKind(kind: string | undefined): RunKind {
+  return kind === 'zigbee' || kind === 'zwave' || kind === 'proxmox' || kind === 'unifi' ? kind : 'ip'
 }
 
 const KIND_META = {
@@ -36,6 +37,7 @@ const KIND_META = {
   zigbee: { label: 'Zigbee', color: '#00d4ff' },
   zwave: { label: 'Z-Wave', color: '#ff6e00' },
   proxmox: { label: 'Proxmox', color: '#e57000' },
+  unifi: { label: 'UniFi', color: '#0559c9' },
 } as const
 
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
@@ -52,6 +54,7 @@ const KIND_FILTERS: { key: KindFilter; label: string }[] = [
   { key: 'zigbee', label: 'Zigbee' },
   { key: 'zwave', label: 'Z-Wave' },
   { key: 'proxmox', label: 'Proxmox' },
+  { key: 'unifi', label: 'UniFi' },
 ]
 
 function statusColor(s: string): string {
@@ -110,8 +113,8 @@ export function ScanHistoryModal({ open, onClose }: ScanHistoryModalProps) {
             // imported but no guests visible, one Zigbee2MQTT bridge silent)
             // is a warning, not a success.
             toast.warning(run.error)
-          } else if (run.kind === 'zigbee' || run.kind === 'zwave' || run.kind === 'proxmox') {
-            const label = run.kind === 'zwave' ? 'Z-Wave' : run.kind === 'proxmox' ? 'Proxmox' : 'Zigbee'
+          } else if (runKind(run.kind) !== 'ip') {
+            const label = KIND_META[runKind(run.kind)].label
             toast.success(`${label} import done — ${run.devices_found} device${run.devices_found !== 1 ? 's' : ''}`)
           }
           useCanvasStore.getState().notifyScanDeviceFound()
@@ -239,7 +242,7 @@ export function ScanHistoryModal({ open, onClose }: ScanHistoryModalProps) {
           {filtered.map((r) => {
             const kind = runKind(r.kind)
             const meta = KIND_META[kind]
-            const KindIcon = kind === 'zigbee' ? Network : kind === 'zwave' ? RadioTower : kind === 'proxmox' ? Server : ScanLine
+            const KindIcon = kind === 'zigbee' ? Network : kind === 'zwave' ? RadioTower : kind === 'proxmox' ? Server : kind === 'unifi' ? Wifi : ScanLine
             // A done run carrying a non-fatal advisory renders amber (info),
             // distinct from a red error.
             const advisory = r.status === 'done' && !!r.error

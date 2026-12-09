@@ -590,6 +590,15 @@ export function PendingDevicesModal({ open, onClose, highlightId, initialStatus 
                   Proxmox
                 </button>
               )}
+              {!STANDALONE && (
+                <button
+                  onClick={() => setSourceFilter('unifi')}
+                  className={`px-2.5 py-1.5 transition-colors border-l border-border ${sourceFilter === 'unifi' ? '' : 'bg-background text-muted-foreground hover:text-foreground'}`}
+                  style={sourceFilter === 'unifi' ? badgeStyle(SOURCE_META.unifi.color) : undefined}
+                >
+                  UniFi
+                </button>
+              )}
               <button
                 onClick={() => setSourceFilter('rack')}
                 className={`px-2.5 py-1.5 transition-colors border-l border-border ${sourceFilter === 'rack' ? 'bg-success/20 text-success' : 'bg-background text-muted-foreground hover:text-foreground'}`}

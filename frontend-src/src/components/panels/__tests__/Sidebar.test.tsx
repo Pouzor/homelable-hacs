@@ -66,6 +66,16 @@ vi.mock('@/components/zwave/ZwaveImportModal', () => ({
     open ? <div data-testid="zwave-import-modal" /> : null,
 }))
 
+vi.mock('@/components/proxmox/ProxmoxImportModal', () => ({
+  ProxmoxImportModal: ({ open }: { open: boolean }) =>
+    open ? <div data-testid="proxmox-import-modal" /> : null,
+}))
+
+vi.mock('@/components/unifi/UnifiImportModal', () => ({
+  UnifiImportModal: ({ open }: { open: boolean }) =>
+    open ? <div data-testid="unifi-import-modal" /> : null,
+}))
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const makeNode = (id: string, status: NodeData['status'], type: NodeData['type'] = 'server'): Node<NodeData> => ({
@@ -304,16 +314,26 @@ describe('Sidebar', () => {
     await waitFor(() => expect(screen.getByText('No scans yet')).toBeInTheDocument())
   })
 
-  it('opens ZigbeeImportModal when Import Zigbee is clicked', async () => {
+  it('gathers every import behind one Import from… entry', () => {
     render(<Sidebar {...defaultProps} />)
-    fireEvent.click(screen.getByText('Import Zigbee'))
-    await waitFor(() => expect(screen.getByTestId('zigbee-import-modal')).toBeInTheDocument())
+    expect(screen.getByText('Import from…')).toBeInTheDocument()
+    for (const old of ['Import Zigbee', 'Import Z-Wave', 'Import Proxmox']) {
+      expect(screen.queryByText(old)).not.toBeInTheDocument()
+    }
   })
 
-  it('opens ZwaveImportModal when Import Z-Wave is clicked', async () => {
+  it.each([
+    ['Zigbee', 'zigbee-import-modal'],
+    ['Z-Wave JS', 'zwave-import-modal'],
+    ['Proxmox VE', 'proxmox-import-modal'],
+    ['UniFi', 'unifi-import-modal'],
+  ])('opens the %s import from the picker', async (label, testId) => {
     render(<Sidebar {...defaultProps} />)
-    fireEvent.click(screen.getByText('Import Z-Wave'))
-    await waitFor(() => expect(screen.getByTestId('zwave-import-modal')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('Import from…'))
+    fireEvent.click(await screen.findByLabelText(`Import from ${label}`))
+    await waitFor(() => expect(screen.getByTestId(testId)).toBeInTheDocument())
+    // The picker closes once a source is chosen.
+    expect(screen.queryByText('Import from…', { selector: 'h2' })).not.toBeInTheDocument()
   })
 
 })

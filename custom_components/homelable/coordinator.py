@@ -16,7 +16,17 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from . import inventory_sync, proxmox, racks, scanner, status_checker, zha, zigbee, zwave
+from . import (
+    inventory_sync,
+    proxmox,
+    racks,
+    scanner,
+    status_checker,
+    unifi,
+    zha,
+    zigbee,
+    zwave,
+)
 from .const import (
     CONF_MQTT_RESPONSE_TIMEOUT,
     CONF_PROXMOX_HOST,
@@ -32,6 +42,18 @@ from .const import (
     CONF_SERVICE_CHECK_ENABLED,
     CONF_SERVICE_CHECK_INTERVAL,
     CONF_STATUS_INTERVAL,
+    CONF_UNIFI_API_KEY,
+    CONF_UNIFI_HOST,
+    CONF_UNIFI_IMPORT_ACTIVE_CLIENTS,
+    CONF_UNIFI_IMPORT_INFRASTRUCTURE,
+    CONF_UNIFI_IMPORT_KNOWN_CLIENTS,
+    CONF_UNIFI_PASSWORD,
+    CONF_UNIFI_PORT,
+    CONF_UNIFI_SITE,
+    CONF_UNIFI_SYNC_ENABLED,
+    CONF_UNIFI_SYNC_INTERVAL,
+    CONF_UNIFI_USERNAME,
+    CONF_UNIFI_VERIFY_TLS,
     CONF_ZIGBEE_BASE_TOPIC,
     CONF_ZIGBEE_SOURCE,
     CONF_ZWAVE_GATEWAY,
@@ -51,6 +73,11 @@ from .const import (
     DEFAULT_SERVICE_CHECK_ENABLED,
     DEFAULT_SERVICE_CHECK_INTERVAL,
     DEFAULT_STATUS_INTERVAL,
+    DEFAULT_UNIFI_PORT,
+    DEFAULT_UNIFI_SITE,
+    DEFAULT_UNIFI_SYNC_ENABLED,
+    DEFAULT_UNIFI_SYNC_INTERVAL,
+    DEFAULT_UNIFI_VERIFY_TLS,
     DEFAULT_ZIGBEE_BASE_TOPIC,
     DEFAULT_ZIGBEE_SOURCE,
     DEFAULT_ZWAVE_GATEWAY,
@@ -62,6 +89,7 @@ from .const import (
     MIN_PROXMOX_SYNC_INTERVAL,
     MIN_SCAN_INTERVAL,
     MIN_SERVICE_CHECK_INTERVAL,
+    MIN_UNIFI_SYNC_INTERVAL,
     PROXMOX_SOURCE,
     SCAN_SIGNAL,
     SERVICE_STATUS_SIGNAL,
@@ -76,6 +104,8 @@ from .const import (
     STORAGE_VERSION_PENDING,
     STORAGE_VERSION_RACKS,
     STORAGE_VERSION_RUNS,
+    UNIFI_CLIENT_SOURCE,
+    UNIFI_SOURCE,
     ZIGBEE_SOURCE_Z2M,
     ZIGBEE_SOURCE_ZHA,
     ZIGBEE_SOURCES,
@@ -292,6 +322,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
         self._service_check_unsub: Callable[[], None] | None = None
         self._periodic_scan_unsub: Callable[[], None] | None = None
         self._proxmox_sync_unsub: Callable[[], None] | None = None
+        self._unifi_sync_unsub: Callable[[], None] | None = None
         # One cap on in-flight status probes, shared by the periodic refresh and
         # "Check now", so a burst of WS requests can't fork `ping`s past it
         # (issue #73: unbounded pings got HA restarted by the watchdog).
@@ -3578,3 +3609,363 @@ class HomelableCoordinator(DataUpdateCoordinator):
             await self.trigger_proxmox_import()
         except Exception as exc:  # noqa: BLE001 — never let the timer die
             _LOGGER.debug("Proxmox auto-sync skipped: %s", exc)
+
+    # ─── UniFi Network ───────────────────────────────────────────────────────
+
+    def _unifi_opt(self, key: str, default: Any) -> Any:
+        return self.entry.options.get(key, self.entry.data.get(key, default))
+
+    def _unifi_credentials(self) -> dict[str, str]:
+        """Stored credentials as ``unifi`` kwargs. Never sent to clients.
+
+        The API key wins over a login, as in the standalone (#623).
+        """
+        api_key = str(self._unifi_opt(CONF_UNIFI_API_KEY, "") or "")
+        if api_key:
+            return {"username": "", "password": "", "api_key": api_key}
+        return {
+            "username": str(self._unifi_opt(CONF_UNIFI_USERNAME, "") or ""),
+            "password": str(self._unifi_opt(CONF_UNIFI_PASSWORD, "") or ""),
+            "api_key": "",
+        }
+
+    def _unifi_target(self) -> tuple[str, int]:
+        """Configured (host, port); a port typed in the host wins (#611)."""
+        host, port = unifi.split_target(str(self._unifi_opt(CONF_UNIFI_HOST, "") or ""))
+        if port is None:
+            try:
+                port = int(self._unifi_opt(CONF_UNIFI_PORT, DEFAULT_UNIFI_PORT))
+            except (TypeError, ValueError):
+                port = DEFAULT_UNIFI_PORT
+        return host, port
+
+    def get_unifi_modes(self) -> dict[str, bool]:
+        """The sources an import pulls when the request names none."""
+        return {
+            "infrastructure": bool(self._unifi_opt(CONF_UNIFI_IMPORT_INFRASTRUCTURE, True)),
+            "known_clients": bool(self._unifi_opt(CONF_UNIFI_IMPORT_KNOWN_CLIENTS, False)),
+            "active_clients": bool(self._unifi_opt(CONF_UNIFI_IMPORT_ACTIVE_CLIENTS, False)),
+        }
+
+    def get_unifi_sync_enabled(self) -> bool:
+        return bool(self._unifi_opt(CONF_UNIFI_SYNC_ENABLED, DEFAULT_UNIFI_SYNC_ENABLED))
+
+    def get_unifi_sync_interval(self) -> int:
+        """Auto-sync interval in seconds, floored at MIN_UNIFI_SYNC_INTERVAL."""
+        try:
+            raw = int(self._unifi_opt(CONF_UNIFI_SYNC_INTERVAL, DEFAULT_UNIFI_SYNC_INTERVAL))
+        except (TypeError, ValueError):
+            return DEFAULT_UNIFI_SYNC_INTERVAL
+        return max(MIN_UNIFI_SYNC_INTERVAL, raw)
+
+    def get_unifi_config(self) -> dict[str, Any]:
+        """Non-secret UniFi config for the panel. Never includes the password or
+        the API key — only whether credentials are configured, and which kind."""
+        host, port = self._unifi_target()
+        creds = self._unifi_credentials()
+        return {
+            "host": host,
+            "port": port,
+            "site": str(self._unifi_opt(CONF_UNIFI_SITE, DEFAULT_UNIFI_SITE) or DEFAULT_UNIFI_SITE),
+            "verify_tls": bool(self._unifi_opt(CONF_UNIFI_VERIFY_TLS, DEFAULT_UNIFI_VERIFY_TLS)),
+            "sync_enabled": self.get_unifi_sync_enabled(),
+            "sync_interval": self.get_unifi_sync_interval(),
+            "credentials_configured": bool(
+                creds["api_key"] or (creds["username"] and creds["password"])
+            ),
+            "api_key_configured": bool(creds["api_key"]),
+            "modes": self.get_unifi_modes(),
+        }
+
+    def resolve_unifi_request(
+        self,
+        host: str | None = None,
+        port: int | None = None,
+        site: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        api_key: str | None = None,
+        verify_tls: bool | None = None,
+        modes: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Merge a request's connection params over the configured defaults.
+
+        Credentials typed in the request win — an API key over a login — else
+        the stored ones. The stored credentials are only ever sent to the
+        stored controller: a panel request naming another host must bring its
+        own, or the password / key would go to any address typed in the form
+        (the standalone guards its env key the same way). Raises ``ValueError``
+        when no host or credentials can be resolved.
+        """
+        cfg = self.get_unifi_config()
+        typed_host, typed_port = unifi.split_target(host)
+        resolved_host = typed_host or cfg["host"]
+        resolved_port = int(typed_port or port or cfg["port"])
+        if not resolved_host:
+            raise ValueError("No UniFi host provided or configured.")
+        if api_key:
+            creds = {"username": "", "password": "", "api_key": api_key}
+        elif username and password:
+            creds = {"username": username, "password": password, "api_key": ""}
+        else:
+            same = (
+                resolved_host.lower().rstrip(".") == cfg["host"].lower().rstrip(".")
+                and resolved_port == cfg["port"]
+            )
+            if not same:
+                raise ValueError(
+                    "The stored UniFi credentials are only sent to the configured "
+                    "controller — enter credentials for another controller."
+                )
+            creds = self._unifi_credentials()
+            if not (creds["api_key"] or (creds["username"] and creds["password"])):
+                raise ValueError(
+                    "No UniFi credentials provided or configured on the integration."
+                )
+        wanted = {**cfg["modes"], **{k: bool(v) for k, v in (modes or {}).items()}}
+        return {
+            "host": resolved_host,
+            "port": resolved_port,
+            "site": site or cfg["site"],
+            **creds,
+            "verify_tls": cfg["verify_tls"] if verify_tls is None else bool(verify_tls),
+            "modes": {k: wanted[k] for k in ("infrastructure", "known_clients", "active_clients")},
+        }
+
+    async def test_unifi_connection(self, req: dict[str, Any]) -> dict[str, Any]:
+        """Reachability + login check, with a row count per selected source."""
+        connected, message, counts = await unifi.test_unifi_connection(
+            self.hass,
+            req["host"],
+            req["port"],
+            req["site"],
+            username=req["username"],
+            password=req["password"],
+            verify_tls=req["verify_tls"],
+            known_clients=req["modes"]["known_clients"],
+            active_clients=req["modes"]["active_clients"],
+            api_key=req["api_key"],
+        )
+        return {"connected": connected, "message": message, "counts": counts}
+
+    async def trigger_unifi_import(self, **params: Any) -> dict[str, Any]:
+        """Kick off a UniFi import in the background (kind="unifi").
+
+        Records a running scan run and spawns the fetch + pending-store write,
+        so the import surfaces under Scan History like every other importer
+        (homelable #505 logged the inline standalone import there too). Blank
+        params fall back to the configured ones. Raises ``ValueError`` when no
+        host / credentials resolve.
+        """
+        req = self.resolve_unifi_request(**params)
+        run_id = uuid.uuid4().hex
+        started_at = _utc_now_iso()
+        await self._record_run(self._unifi_run(run_id, started_at, req, "running"))
+        self.hass.async_create_background_task(
+            self._run_unifi_import_task(run_id, started_at, req),
+            f"{DOMAIN}_unifi_import_{run_id}",
+        )
+        return {"run_id": run_id, "status": "running", "devices_found": 0}
+
+    @staticmethod
+    def _unifi_run(
+        run_id: str,
+        started_at: str,
+        req: dict[str, Any],
+        status: str,
+        devices_found: int = 0,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "id": run_id,
+            "status": status,
+            "kind": "unifi",
+            "ranges": [f"{req['host']}:{req['port']}"],
+            "devices_found": devices_found,
+            "started_at": started_at,
+            "finished_at": None if status == "running" else _utc_now_iso(),
+            "error": error,
+        }
+
+    async def _run_unifi_import_task(
+        self, run_id: str, started_at: str, req: dict[str, Any]
+    ) -> None:
+        """Background UniFi import body: fetch inventory, upsert, record."""
+        try:
+            devices = await unifi.fetch_unifi_inventory(
+                self.hass,
+                req["host"],
+                req["port"],
+                req["site"],
+                username=req["username"],
+                password=req["password"],
+                verify_tls=req["verify_tls"],
+                api_key=req["api_key"],
+                **req["modes"],
+            )
+            result = await self.import_unifi_pending(devices)
+        except Exception as exc:  # noqa: BLE001 — record any failure, then exit
+            if isinstance(exc, ConnectionError):
+                _LOGGER.warning("UniFi import %s failed: %s", run_id, exc)
+            else:
+                _LOGGER.exception("UniFi import %s failed", run_id)
+            error = str(exc)[:500] or type(exc).__name__
+            await self._record_run(
+                self._unifi_run(run_id, started_at, req, "error", error=error)
+            )
+            async_dispatcher_send(
+                self.hass,
+                SCAN_SIGNAL,
+                {"event": "scan_error", "run_id": run_id, "error": error},
+            )
+            return
+        await self._record_run(
+            self._unifi_run(
+                run_id, started_at, req, "done", devices_found=result["device_count"]
+            )
+        )
+        async_dispatcher_send(
+            self.hass,
+            SCAN_SIGNAL,
+            {
+                "event": "scan_finished",
+                "run_id": run_id,
+                "devices_found": result["device_count"],
+            },
+        )
+
+    async def import_unifi_pending(self, devices: list[dict[str, Any]]) -> dict[str, int]:
+        """Upsert normalized UniFi devices into the inventory.
+
+        A record is matched to its row by the synthetic ``unifi-{mac}`` ieee,
+        else by MAC — a MAC is an identity, so a machine an IP scan or Proxmox
+        already filed stays one row. Not by IP, as the standalone: a DHCP client
+        moves address, and matching on a stale lease would merge two machines.
+
+        On a row UniFi alone has seen, a re-sync refreshes name, type, vendor
+        and model; on a row another source owns, it only fills blanks — the
+        controller knows a client as a name and a MAC, and must not retype a
+        Proxmox LXC as a plain "computer". Properties are refreshed with the
+        user's visibility kept. A hidden row comes back to pending (it showed
+        up again); an approved one stays approved.
+
+        Returns ``{created, updated, device_count, infra_count, client_count}``.
+        """
+        await self._ensure_loaded()
+        pending = await self._get_pending()
+        created = updated = infra_count = client_count = 0
+        now = _utc_now_iso()
+        unifi_sources = {UNIFI_SOURCE, UNIFI_CLIENT_SOURCE}
+
+        for dev in devices:
+            ieee = dev.get("ieee_address")
+            if not ieee:
+                continue
+            source = dev.get("source") or UNIFI_SOURCE
+            if source == UNIFI_CLIENT_SOURCE:
+                client_count += 1
+            else:
+                infra_count += 1
+            ip = dev.get("ip")
+            mac = proxmox.normalize_mac(dev.get("mac"))
+            props = dev.get("properties") or []
+
+            row = inventory_sync.find_device_for(
+                pending["devices"], ip=None, mac=mac, ieee=ieee
+            )
+            if row is None:
+                pending["devices"].append(
+                    {
+                        "id": f"pd-{uuid.uuid4().hex[:8]}",
+                        "ip": ip,
+                        "mac": mac,
+                        "hostname": dev.get("hostname"),
+                        "os": None,
+                        "open_ports": [],
+                        "services": [],
+                        "suggested_type": dev.get("type"),
+                        "discovery_source": source,
+                        "discovery_sources": [source],
+                        "source": source,
+                        "status": "pending",
+                        "discovered_at": now,
+                        "properties": [dict(p) for p in props],
+                        "data_extras": {
+                            "ieee_address": ieee,
+                            "friendly_name": dev.get("label"),
+                            "vendor": dev.get("vendor"),
+                            "model": dev.get("model"),
+                        },
+                    }
+                )
+                created += 1
+                continue
+
+            prior = _add_source(row.get("discovery_sources"), row.get("discovery_source"))
+            owned = bool(prior) and set(prior) <= unifi_sources
+            row["discovery_sources"] = _add_source(prior, source)
+            extras = row.setdefault("data_extras", {})
+            if not inventory_sync.device_ieee(row):
+                extras["ieee_address"] = ieee
+            row["ip"] = ip or row.get("ip")
+            row["mac"] = row.get("mac") or mac
+            row["properties"] = zigbee.merge_zigbee_properties(row.get("properties"), props)
+            for target, key, value in (
+                (row, "hostname", dev.get("hostname")),
+                (row, "suggested_type", dev.get("type")),
+                (extras, "friendly_name", dev.get("label")),
+                (extras, "vendor", dev.get("vendor")),
+                (extras, "model", dev.get("model")),
+            ):
+                if owned:
+                    target[key] = value or target.get(key)
+                else:
+                    target[key] = target.get(key) or value
+            if row.get("status") == "hidden":
+                row["status"] = "pending"
+            updated += 1
+
+        if devices:
+            await self._save_pending()
+        return {
+            "created": created,
+            "updated": updated,
+            "device_count": len(devices),
+            "infra_count": infra_count,
+            "client_count": client_count,
+        }
+
+    @callback
+    def async_start_unifi_sync(self) -> None:
+        """Schedule the periodic UniFi auto-sync job if enabled + configured.
+
+        Reload on options change recreates the coordinator, so the interval and
+        enable flag are always picked up fresh — no live reschedule needed.
+        """
+        if not self.get_unifi_sync_enabled():
+            return
+        cfg = self.get_unifi_config()
+        if not (cfg["host"] and cfg["credentials_configured"]):
+            _LOGGER.warning(
+                "UniFi auto-sync enabled but host/credentials not fully configured; "
+                "skipping schedule"
+            )
+            return
+        interval = self.get_unifi_sync_interval()
+        self._unifi_sync_unsub = async_track_time_interval(
+            self.hass, self._run_unifi_sync, timedelta(seconds=interval)
+        )
+        _LOGGER.debug("UniFi auto-sync every %ds", interval)
+
+    @callback
+    def async_stop_unifi_sync(self) -> None:
+        """Cancel the periodic UniFi auto-sync job, if running."""
+        if self._unifi_sync_unsub is not None:
+            self._unifi_sync_unsub()
+            self._unifi_sync_unsub = None
+
+    async def _run_unifi_sync(self, _now: datetime | None = None) -> None:
+        try:
+            await self.trigger_unifi_import()
+        except Exception as exc:  # noqa: BLE001 — never let the timer die
+            _LOGGER.debug("UniFi auto-sync skipped: %s", exc)

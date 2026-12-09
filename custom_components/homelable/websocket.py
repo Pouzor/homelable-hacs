@@ -58,6 +58,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_proxmox_test_connection)
     websocket_api.async_register_command(hass, ws_proxmox_import)
     websocket_api.async_register_command(hass, ws_proxmox_import_pending)
+    websocket_api.async_register_command(hass, ws_unifi_get_config)
+    websocket_api.async_register_command(hass, ws_unifi_test_connection)
+    websocket_api.async_register_command(hass, ws_unifi_import_pending)
     websocket_api.async_register_command(hass, ws_racks_get)
     websocket_api.async_register_command(hass, ws_racks_save)
     websocket_api.async_register_command(hass, ws_racks_inventory)
@@ -1030,6 +1033,95 @@ async def ws_proxmox_import_pending(
             token_secret=msg.get("token_secret"),
             verify_tls=msg.get("verify_tls"),
         )
+    except ValueError as exc:
+        connection.send_error(msg["id"], "not_configured", str(exc))
+        return
+    connection.send_result(msg["id"], result)
+
+
+# ─── UniFi Network ────────────────────────────────────────────────────────────
+
+# Connection params are all optional on the wire: blank ones fall back to the
+# integration-stored config and credentials, so the panel never holds them.
+_UNIFI_CONN_SCHEMA = {
+    vol.Optional("host"): vol.Any(str, None),
+    vol.Optional("port"): vol.Any(vol.All(int, vol.Range(min=1, max=65535)), None),
+    vol.Optional("site"): vol.Any(str, None),
+    vol.Optional("username"): vol.Any(str, None),
+    vol.Optional("password"): vol.Any(str, None),
+    vol.Optional("api_key"): vol.Any(str, None),
+    vol.Optional("verify_tls"): vol.Any(bool, None),
+    vol.Optional("modes"): vol.Any(
+        {
+            vol.Optional("infrastructure"): bool,
+            vol.Optional("known_clients"): bool,
+            vol.Optional("active_clients"): bool,
+        },
+        None,
+    ),
+}
+
+
+def _unifi_params(msg: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: msg.get(key)
+        for key in (
+            "host", "port", "site", "username", "password", "api_key", "verify_tls", "modes",
+        )
+    }
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homelable/unifi/get_config"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_unifi_get_config(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the non-secret UniFi config (+ credentials_configured)."""
+    coord = _coordinator(hass)
+    if coord is None:
+        _send_not_setup(connection, msg["id"])
+        return
+    connection.send_result(msg["id"], coord.get_unifi_config())
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "homelable/unifi/test_connection", **_UNIFI_CONN_SCHEMA}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_unifi_test_connection(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Log in and count what each selected source holds, before importing."""
+    coord = _coordinator(hass)
+    if coord is None:
+        _send_not_setup(connection, msg["id"])
+        return
+    try:
+        req = coord.resolve_unifi_request(**_unifi_params(msg))
+    except ValueError as exc:
+        connection.send_error(msg["id"], "not_configured", str(exc))
+        return
+    connection.send_result(msg["id"], await coord.test_unifi_connection(req))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "homelable/unifi/import_pending", **_UNIFI_CONN_SCHEMA}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_unifi_import_pending(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Kick off a background UniFi import into pending (kind="unifi"); with no
+    params it is the "sync now" of the stored config."""
+    coord = _coordinator(hass)
+    if coord is None:
+        _send_not_setup(connection, msg["id"])
+        return
+    try:
+        result = await coord.trigger_unifi_import(**_unifi_params(msg))
     except ValueError as exc:
         connection.send_error(msg["id"], "not_configured", str(exc))
         return

@@ -74,6 +74,38 @@ MIN_PROXMOX_SYNC_INTERVAL = 300  # seconds (5 min)
 PROXMOX_SOURCE = "proxmox"
 PROXMOX_CLUSTER_SOURCE = "proxmox_cluster"
 
+# UniFi Network import (port of homelable #433 / #554 / #611 / #623). Password
+# and API key are credentials, kept in the config entry options like the
+# Proxmox token and never returned by a WS command (only
+# `credentials_configured` is surfaced). The API key wins over a login.
+CONF_UNIFI_HOST = "unifi_host"
+CONF_UNIFI_PORT = "unifi_port"
+CONF_UNIFI_SITE = "unifi_site"
+CONF_UNIFI_USERNAME = "unifi_username"
+CONF_UNIFI_PASSWORD = "unifi_password"
+CONF_UNIFI_API_KEY = "unifi_api_key"
+CONF_UNIFI_VERIFY_TLS = "unifi_verify_tls"
+CONF_UNIFI_IMPORT_INFRASTRUCTURE = "unifi_import_infrastructure"
+CONF_UNIFI_IMPORT_KNOWN_CLIENTS = "unifi_import_known_clients"
+CONF_UNIFI_IMPORT_ACTIVE_CLIENTS = "unifi_import_active_clients"
+CONF_UNIFI_SYNC_ENABLED = "unifi_sync_enabled"
+CONF_UNIFI_SYNC_INTERVAL = "unifi_sync_interval"
+
+# 443 is UniFi OS (UDM, UCG, Cloud Gateway); a self-hosted Network application
+# listens on 8443 (homelable #611).
+DEFAULT_UNIFI_PORT = 443
+DEFAULT_UNIFI_SITE = "default"
+# Controllers ship a self-signed certificate.
+DEFAULT_UNIFI_VERIFY_TLS = False
+DEFAULT_UNIFI_SYNC_ENABLED = False
+DEFAULT_UNIFI_SYNC_INTERVAL = 3600  # seconds (1h)
+MIN_UNIFI_SYNC_INTERVAL = 300  # seconds (5 min)
+
+# discovery_source values. Infrastructure and clients are told apart in the
+# data; the panel buckets both under one UniFi filter.
+UNIFI_SOURCE = "unifi"
+UNIFI_CLIENT_SOURCE = "unifi-client"
+
 DEFAULT_SCAN_RANGES = ["192.168.1.0/24"]
 # Periodic scans are opt-in. A sweep is by far the heaviest thing this
 # integration does, so it never runs on a timer unless the user says so; the

@@ -28,6 +28,18 @@ from .const import (
     CONF_SERVICE_CHECK_ENABLED,
     CONF_SERVICE_CHECK_INTERVAL,
     CONF_STATUS_INTERVAL,
+    CONF_UNIFI_API_KEY,
+    CONF_UNIFI_HOST,
+    CONF_UNIFI_IMPORT_ACTIVE_CLIENTS,
+    CONF_UNIFI_IMPORT_INFRASTRUCTURE,
+    CONF_UNIFI_IMPORT_KNOWN_CLIENTS,
+    CONF_UNIFI_PASSWORD,
+    CONF_UNIFI_PORT,
+    CONF_UNIFI_SITE,
+    CONF_UNIFI_SYNC_ENABLED,
+    CONF_UNIFI_SYNC_INTERVAL,
+    CONF_UNIFI_USERNAME,
+    CONF_UNIFI_VERIFY_TLS,
     CONF_ZIGBEE_BASE_TOPIC,
     CONF_ZIGBEE_SOURCE,
     CONF_ZWAVE_GATEWAY,
@@ -44,6 +56,11 @@ from .const import (
     DEFAULT_SERVICE_CHECK_ENABLED,
     DEFAULT_SERVICE_CHECK_INTERVAL,
     DEFAULT_STATUS_INTERVAL,
+    DEFAULT_UNIFI_PORT,
+    DEFAULT_UNIFI_SITE,
+    DEFAULT_UNIFI_SYNC_ENABLED,
+    DEFAULT_UNIFI_SYNC_INTERVAL,
+    DEFAULT_UNIFI_VERIFY_TLS,
     DEFAULT_ZIGBEE_BASE_TOPIC,
     DEFAULT_ZIGBEE_SOURCE,
     DEFAULT_ZWAVE_GATEWAY,
@@ -53,6 +70,7 @@ from .const import (
     MIN_PROXMOX_SYNC_INTERVAL,
     MIN_SCAN_INTERVAL,
     MIN_SERVICE_CHECK_INTERVAL,
+    MIN_UNIFI_SYNC_INTERVAL,
     ZIGBEE_SOURCES,
 )
 
@@ -136,12 +154,15 @@ class HomelableOptionsFlow(OptionsFlow):
         data = {**self.config_entry.data, **self.config_entry.options}
 
         if user_input is not None:
-            # A blank token secret means "keep the one already stored" — the form
-            # never echoes the secret back, so an empty submit must not wipe it.
-            if not user_input.get(CONF_PROXMOX_TOKEN_SECRET):
-                user_input[CONF_PROXMOX_TOKEN_SECRET] = data.get(
-                    CONF_PROXMOX_TOKEN_SECRET, ""
-                )
+            # A blank secret means "keep the one already stored" — the form
+            # never echoes a secret back, so an empty submit must not wipe it.
+            for secret in (
+                CONF_PROXMOX_TOKEN_SECRET,
+                CONF_UNIFI_PASSWORD,
+                CONF_UNIFI_API_KEY,
+            ):
+                if not user_input.get(secret):
+                    user_input[secret] = data.get(secret, "")
             return self.async_create_entry(title="", data=user_input)
         schema = vol.Schema(
             {
@@ -239,6 +260,55 @@ class HomelableOptionsFlow(OptionsFlow):
                         CONF_PROXMOX_SYNC_INTERVAL, DEFAULT_PROXMOX_SYNC_INTERVAL
                     ),
                 ): vol.All(int, vol.Range(min=MIN_PROXMOX_SYNC_INTERVAL)),
+                # UniFi Network import. Password and API key are credentials;
+                # leave them blank to keep the stored ones. The API key wins
+                # over the login. The import toggles are what auto-sync pulls.
+                vol.Optional(
+                    CONF_UNIFI_HOST,
+                    default=data.get(CONF_UNIFI_HOST, ""),
+                ): str,
+                vol.Optional(
+                    CONF_UNIFI_PORT,
+                    default=data.get(CONF_UNIFI_PORT, DEFAULT_UNIFI_PORT),
+                ): vol.All(int, vol.Range(min=1, max=65535)),
+                vol.Optional(
+                    CONF_UNIFI_SITE,
+                    default=data.get(CONF_UNIFI_SITE, DEFAULT_UNIFI_SITE),
+                ): str,
+                vol.Optional(
+                    CONF_UNIFI_USERNAME,
+                    default=data.get(CONF_UNIFI_USERNAME, ""),
+                ): str,
+                vol.Optional(CONF_UNIFI_PASSWORD, default=""): str,
+                vol.Optional(CONF_UNIFI_API_KEY, default=""): str,
+                vol.Required(
+                    CONF_UNIFI_VERIFY_TLS,
+                    default=data.get(CONF_UNIFI_VERIFY_TLS, DEFAULT_UNIFI_VERIFY_TLS),
+                ): bool,
+                vol.Required(
+                    CONF_UNIFI_IMPORT_INFRASTRUCTURE,
+                    default=data.get(CONF_UNIFI_IMPORT_INFRASTRUCTURE, True),
+                ): bool,
+                vol.Required(
+                    CONF_UNIFI_IMPORT_KNOWN_CLIENTS,
+                    default=data.get(CONF_UNIFI_IMPORT_KNOWN_CLIENTS, False),
+                ): bool,
+                vol.Required(
+                    CONF_UNIFI_IMPORT_ACTIVE_CLIENTS,
+                    default=data.get(CONF_UNIFI_IMPORT_ACTIVE_CLIENTS, False),
+                ): bool,
+                vol.Required(
+                    CONF_UNIFI_SYNC_ENABLED,
+                    default=data.get(
+                        CONF_UNIFI_SYNC_ENABLED, DEFAULT_UNIFI_SYNC_ENABLED
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_UNIFI_SYNC_INTERVAL,
+                    default=data.get(
+                        CONF_UNIFI_SYNC_INTERVAL, DEFAULT_UNIFI_SYNC_INTERVAL
+                    ),
+                ): vol.All(int, vol.Range(min=MIN_UNIFI_SYNC_INTERVAL)),
                 vol.Required(
                     CONF_PANEL_ADMIN_ONLY,
                     default=data.get(
