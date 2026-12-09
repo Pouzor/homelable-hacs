@@ -7,12 +7,13 @@
  */
 import type { PendingDevice } from '@/types'
 
-export type SourceBucket = 'ip' | 'zigbee' | 'zwave' | 'proxmox' | 'rack' | 'canvas'
+export type SourceBucket = 'ip' | 'zigbee' | 'zwave' | 'proxmox' | 'unifi' | 'rack' | 'canvas'
 
 export const SOURCE_META: Record<SourceBucket, { color: string; label: string }> = {
   zigbee: { color: '#00d4ff', label: 'ZIGBEE' },
   zwave: { color: '#ff6e00', label: 'Z-WAVE' },
   proxmox: { color: '#e57000', label: 'PROXMOX' },
+  unifi: { color: '#0559c9', label: 'UNIFI' },
   ip: { color: '#a855f7', label: 'IP' },
   rack: { color: '#39d353', label: 'RACK' },
   // Documented straight on a canvas — no scan ever saw it.
@@ -20,7 +21,7 @@ export const SOURCE_META: Record<SourceBucket, { color: string; label: string }>
 }
 
 // Stable badge order (IP first — it's the primary discovery path).
-const SOURCE_ORDER: SourceBucket[] = ['ip', 'proxmox', 'zigbee', 'zwave', 'rack', 'canvas']
+const SOURCE_ORDER: SourceBucket[] = ['ip', 'proxmox', 'unifi', 'zigbee', 'zwave', 'rack', 'canvas']
 
 /** Map a raw source tag to its filter bucket. Handles both the short flags
  *  (zigbee/zwave/proxmox) and the gateway-named discovery_source values
@@ -29,6 +30,8 @@ function classify(s: string): SourceBucket {
   if (s === 'zwave' || s === 'zwavejs2mqtt') return 'zwave'
   if (s === 'zigbee' || s === 'zigbee2mqtt' || s === 'zha') return 'zigbee'
   if (s === 'proxmox' || s === 'proxmox_cluster') return 'proxmox'
+  // Adopted gear and clients alike: one UniFi filter.
+  if (s === 'unifi' || s === 'unifi-client') return 'unifi'
   // Created from a rack canvas: inventory gear that never lands on a logical
   // canvas.
   if (s === 'rack') return 'rack'

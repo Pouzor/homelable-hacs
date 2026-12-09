@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import { Plus, Save, ScanLine, ChevronLeft, ChevronRight, LayoutDashboard, Clock, EyeOff, Square, Eye, Radio, RadioTower, Server, Type, PlusCircle, Pencil, Trash2, Map, Rows3, BookOpen } from 'lucide-react'
+import { Plus, Save, ScanLine, ChevronLeft, ChevronRight, LayoutDashboard, Clock, EyeOff, Square, Eye, Download, Type, PlusCircle, Pencil, Trash2, Map, Rows3, BookOpen } from 'lucide-react'
 import { Logo } from '@/components/ui/Logo'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useCanvasStore } from '@/stores/canvasStore'
@@ -21,6 +21,8 @@ import { ScanHistoryModal } from '@/components/modals/ScanHistoryModal'
 import { ZigbeeImportModal } from '@/components/zigbee/ZigbeeImportModal'
 import { ZwaveImportModal } from '@/components/zwave/ZwaveImportModal'
 import { ProxmoxImportModal } from '@/components/proxmox/ProxmoxImportModal'
+import { UnifiImportModal } from '@/components/unifi/UnifiImportModal'
+import { ImportSourceModal, type ImportSourceKey } from '@/components/modals/ImportSourceModal'
 import { buildProxmoxClusterEdges } from '@/components/proxmox/clusterEdges'
 import type { ProxmoxNode, ProxmoxEdge } from '@/components/proxmox/types'
 import { getCenteredPosition } from '@/utils/viewportCenter'
@@ -28,6 +30,11 @@ import type { NodeData } from '@/types'
 import type { Node, Connection } from '@xyflow/react'
 
 const STANDALONE = import.meta.env.VITE_STANDALONE === 'true'
+// The dev server talks to the standalone API, which has no HA-side Proxmox or
+// UniFi commands to call.
+const IMPORT_SOURCES: ImportSourceKey[] = STANDALONE
+  ? ['zigbee', 'zwave']
+  : ['zigbee', 'zwave', 'proxmox', 'unifi']
 
 type SidebarView = 'canvas' | 'documentation' | 'pending' | 'hidden' | 'history'
 
@@ -58,6 +65,8 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
   const [zigbeeOpen, setZigbeeOpen] = useState(false)
   const [zwaveOpen, setZwaveOpen] = useState(false)
   const [proxmoxOpen, setProxmoxOpen] = useState(false)
+  const [unifiOpen, setUnifiOpen] = useState(false)
+  const [importPickerOpen, setImportPickerOpen] = useState(false)
   const [pendingModalOpen, setPendingModalOpen] = useState(false)
   const [pendingModalStatus, setPendingModalStatus] = useState<'pending' | 'hidden'>('pending')
   const [scanHistoryOpen, setScanHistoryOpen] = useState(false)
@@ -387,9 +396,9 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
             <SidebarItem icon={Square} label="Add Zone" collapsed={collapsed} onClick={onAddGroupRect} />
             <SidebarItem icon={Type} label="Add Text" collapsed={collapsed} onClick={onAddText} />
             {!STANDALONE && <SidebarItem icon={ScanLine} label="Scan Network" collapsed={collapsed} onClick={handleScan} />}
-            <SidebarItem icon={Radio} label="Import Zigbee" collapsed={collapsed} onClick={() => setZigbeeOpen(true)} />
-            <SidebarItem icon={RadioTower} label="Import Z-Wave" collapsed={collapsed} onClick={() => setZwaveOpen(true)} />
-            {!STANDALONE && <SidebarItem icon={Server} label="Import Proxmox" collapsed={collapsed} onClick={() => setProxmoxOpen(true)} />}
+            {/* One entry for every import source (homelable #505) — the list
+                grows with each integration and near-identical links crowd the rail. */}
+            <SidebarItem icon={Download} label="Import from…" collapsed={collapsed} onClick={() => setImportPickerOpen(true)} />
             {!STANDALONE && <SidebarItem icon={Map} label="Add Floorplan" collapsed={collapsed} onClick={openFloorPlan} />}
             <SidebarItem
               icon={hideIp ? EyeOff : Eye}
@@ -413,6 +422,18 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
 
       {!collapsed && <VersionBadge />}
 
+      <ImportSourceModal
+        open={importPickerOpen}
+        onClose={() => setImportPickerOpen(false)}
+        sources={IMPORT_SOURCES}
+        onPick={(source) => {
+          setImportPickerOpen(false)
+          if (source === 'zigbee') setZigbeeOpen(true)
+          else if (source === 'zwave') setZwaveOpen(true)
+          else if (source === 'proxmox') setProxmoxOpen(true)
+          else setUnifiOpen(true)
+        }}
+      />
       <ZigbeeImportModal
         open={zigbeeOpen}
         onClose={() => setZigbeeOpen(false)}
@@ -434,6 +455,14 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
         onClose={() => setProxmoxOpen(false)}
         onAddToCanvas={handleProxmoxAddToCanvas}
         onPendingImported={() => {
+          // Background import — surface it under Scan History (running → done).
+          setScanHistoryOpen(true)
+        }}
+      />
+      <UnifiImportModal
+        open={unifiOpen}
+        onClose={() => setUnifiOpen(false)}
+        onImported={() => {
           // Background import — surface it under Scan History (running → done).
           setScanHistoryOpen(true)
         }}

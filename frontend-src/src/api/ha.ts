@@ -519,6 +519,65 @@ export const proxmoxApi = {
   },
 }
 
+// ─── UniFi Network (homelable #433 / #554 / #611 / #623) ────────────────────
+
+export interface UnifiImportModes {
+  infrastructure: boolean
+  known_clients: boolean
+  active_clients: boolean
+}
+
+/** Connection params. Blank credentials fall back to the ones stored in the HA
+ *  integration options — only ever for the stored controller. The API key wins
+ *  over a login when both are sent. */
+export interface UnifiConnection {
+  host: string
+  port: number
+  site: string
+  api_key?: string
+  username?: string
+  password?: string
+  verify_tls: boolean
+  modes: UnifiImportModes
+}
+
+export interface UnifiConfig {
+  host: string
+  port: number
+  site: string
+  verify_tls: boolean
+  sync_enabled: boolean
+  sync_interval: number
+  credentials_configured: boolean
+  api_key_configured: boolean
+  modes: UnifiImportModes
+}
+
+export const unifiApi = {
+  /** Non-secret config (+ whether credentials are stored). */
+  getConfig: async () => {
+    const result = await wsCall<UnifiConfig>('homelable/unifi/get_config')
+    return toAxiosLike(result)
+  },
+  /** Login probe with a row count per selected source. May reject with
+   *  `not_configured`. */
+  testConnection: async (payload: UnifiConnection) => {
+    const result = await wsCall<{ connected: boolean; message: string; counts: Record<string, number> }>(
+      'homelable/unifi/test_connection',
+      payload as unknown as Record<string, unknown>,
+    )
+    return toAxiosLike(result)
+  },
+  /** Kick off a background import into pending; progress shows in Scan History. */
+  importToPending: async (payload: UnifiConnection) => {
+    const result = await wsCall<{ run_id: string; status: string; devices_found: number }>(
+      'homelable/unifi/import_pending',
+      payload as unknown as Record<string, unknown>,
+    )
+    return toAxiosLike(result)
+  },
+}
+
 // ─── Documents (documentation space, homelable #418 and follow-ups) ─────────
 
 import type {

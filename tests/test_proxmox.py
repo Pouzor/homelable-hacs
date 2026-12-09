@@ -20,6 +20,17 @@ def test_normalize_mac() -> None:
     assert proxmox.normalize_mac(None) is None
 
 
+def test_normalize_mac_pads_octets() -> None:
+    """homelable #558: macOS `arp -a` drops leading zeros; Proxmox/UniFi don't."""
+    assert proxmox.normalize_mac("2:c4:b5:83:1a:71") == "02:c4:b5:83:1a:71"
+    assert proxmox.normalize_mac("0:46:D8:3:93:2D") == "00:46:d8:03:93:2d"
+    assert proxmox.normalize_mac("50-2-91-c2-f2-91") == "50:02:91:c2:f2:91"
+    assert proxmox.normalize_mac("02:c4:b5:83:1a:71") == "02:c4:b5:83:1a:71"
+    # Not six hex octets: lowercased, never guessed at.
+    assert proxmox.normalize_mac("AA:BB:CC") == "aa:bb:cc"
+    assert proxmox.normalize_mac("zz:1:2:3:4:5") == "zz:1:2:3:4:5"
+
+
 def test_build_proxmox_properties_specs_and_source() -> None:
     node = {
         "vmid": 101,
@@ -273,6 +284,39 @@ async def test_import_proxmox_pending_creates_rows(coord) -> None:  # noqa: ANN0
     assert guest["data_extras"]["proxmox_parent"] == "pve-node-a"
     # Specs carried as hidden property rows.
     assert any(p["key"] == "VMID" for p in guest["properties"])
+
+
+async def test_second_server_keeps_first_servers_links(coord) -> None:  # noqa: ANN001
+    """homelable #558: importing a second Proxmox server erased the links of the
+    first. Here links live per device, so a second import must leave them be."""
+    await coord.import_proxmox_pending(
+        [_host("a"), _guest("a", 100)], [{"source": "pve-node-a", "target": "pve-a-100"}], []
+    )
+    await coord.import_proxmox_pending(
+        [_host("b"), _guest("b", 200)], [{"source": "pve-node-b", "target": "pve-b-200"}], []
+    )
+
+    pending = {p["ieee_address"]: p for p in await coord.list_pending()}
+    assert pending["pve-a-100"]["data_extras"]["proxmox_parent"] == "pve-node-a"
+    assert pending["pve-b-200"]["data_extras"]["proxmox_parent"] == "pve-node-b"
+
+
+async def test_import_merges_unpadded_arp_mac(coord) -> None:  # noqa: ANN001
+    """homelable #558: a macOS ARP row (`2:c4:…`) is the Proxmox guest (`02:c4:…`)."""
+    store = await coord._get_pending()
+    store["devices"].append(
+        {
+            "id": "pd-scan",
+            "ip": None,
+            "mac": proxmox.normalize_mac("2:c4:b5:83:1a:71"),
+            "status": "pending",
+            "discovery_source": "arp",
+            "discovery_sources": ["arp"],
+        }
+    )
+    res = await coord.import_proxmox_pending([_guest("a", 100, mac="02:C4:B5:83:1A:71")], [], [])
+    assert res["created"] == 0
+    assert len(await coord.list_pending()) == 1
 
 
 async def test_import_merges_onto_scanned_row_by_mac(coord) -> None:  # noqa: ANN001

@@ -72,6 +72,17 @@ const ZWAVE_RUN = {
   error: null,
 }
 
+const UNIFI_RUN = {
+  id: 'run-6',
+  status: 'done',
+  kind: 'unifi',
+  ranges: ['10.0.0.1:443'],
+  devices_found: 12,
+  started_at: new Date().toISOString(),
+  finished_at: new Date().toISOString(),
+  error: null,
+}
+
 function renderModal() {
   return render(
     <TooltipProvider>
@@ -175,6 +186,16 @@ describe('ScanHistoryModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Z-Wave' }))
     // Only the zwave run (4 found) remains
     expect(screen.getByText('4 found')).toBeDefined()
+    expect(screen.queryByText('3 found')).toBeNull()
+  })
+
+  it('filters by UniFi kind and labels the run', async () => {
+    vi.mocked(scanApi.runs).mockResolvedValue({ data: [DONE_RUN, UNIFI_RUN] } as never)
+    renderModal()
+    await waitFor(() => expect(screen.getAllByText('done').length).toBe(2))
+    expect(screen.getAllByText('UniFi').length).toBeGreaterThan(1)
+    fireEvent.click(screen.getByRole('button', { name: 'UniFi' }))
+    expect(screen.getByText('12 found')).toBeDefined()
     expect(screen.queryByText('3 found')).toBeNull()
   })
 })

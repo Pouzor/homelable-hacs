@@ -28,6 +28,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 _LOGGER = logging.getLogger(__name__)
 
+_MAC_OCTET = re.compile(r"[0-9a-f]{1,2}")
+
 _CONNECT_TIMEOUT = 8.0
 _TOTAL_TIMEOUT = 20.0
 _BYTES_PER_GB = 1024**3
@@ -47,10 +49,19 @@ def normalize_mac(mac: str | None) -> str | None:
     Canonicalizing on write *and* on compare lets cross-source dedup match a
     device by MAC with a plain ``==`` — the join key for merging an IP-scanned
     row with a Proxmox-imported one.
+
+    Octets are zero-padded too (homelable #558): macOS ``arp -a`` drops leading
+    zeros (``2:c4:b5:83:1a:71``) where Proxmox and UniFi report
+    ``02:c4:b5:83:1a:71``, and left as they were the two never compared equal.
+    Anything that is not six colon-separated hex octets is returned lowercased
+    but otherwise as given, rather than guessed at.
     """
     if not mac:
         return None
     normalized = mac.strip().lower().replace("-", ":")
+    octets = normalized.split(":")
+    if len(octets) == 6 and all(_MAC_OCTET.fullmatch(o) for o in octets):
+        return ":".join(o.zfill(2) for o in octets)
     return normalized or None
 
 

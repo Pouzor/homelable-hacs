@@ -90,6 +90,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.async_start_proxmox_sync()
     entry.async_on_unload(coordinator.async_stop_proxmox_sync)
 
+    # Optional UniFi auto-sync, same lifecycle as the Proxmox one.
+    coordinator.async_start_unifi_sync()
+    entry.async_on_unload(coordinator.async_stop_unifi_sync)
+
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 

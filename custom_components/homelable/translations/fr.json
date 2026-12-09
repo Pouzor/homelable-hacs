@@ -43,6 +43,18 @@
           "proxmox_verify_tls": "Vérifier le certificat TLS de Proxmox",
           "proxmox_sync_enabled": "Activer la synchronisation automatique Proxmox",
           "proxmox_sync_interval": "Intervalle de synchronisation automatique Proxmox (secondes)",
+          "unifi_host": "Hôte ou IP du contrôleur UniFi (hôte:port accepté)",
+          "unifi_port": "Port du contrôleur UniFi (443 UniFi OS, 8443 auto-hébergé)",
+          "unifi_site": "Site UniFi",
+          "unifi_username": "Utilisateur admin local UniFi",
+          "unifi_password": "Mot de passe UniFi (laisser vide pour conserver)",
+          "unifi_api_key": "Clé d'API UniFi, à la place d'un identifiant (laisser vide pour conserver)",
+          "unifi_verify_tls": "Vérifier le certificat TLS d'UniFi",
+          "unifi_import_infrastructure": "UniFi : importer les équipements adoptés (passerelles, switchs, AP)",
+          "unifi_import_known_clients": "UniFi : importer tous les clients connus",
+          "unifi_import_active_clients": "UniFi : importer les clients connectés",
+          "unifi_sync_enabled": "Activer la synchronisation automatique UniFi",
+          "unifi_sync_interval": "Intervalle de synchronisation automatique UniFi (secondes)",
           "panel_admin_only": "Afficher le panneau Homelable aux administrateurs uniquement"
         },
         "data_description": {
