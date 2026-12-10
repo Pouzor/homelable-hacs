@@ -3306,6 +3306,11 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 raise ValueError("Provide both Proxmox token fields.")
             creds = (token_id, token_secret)
         else:
+            creds = self.get_proxmox_credentials()
+            if not (creds[0] and creds[1]):
+                raise ValueError(
+                    "No Proxmox API token provided or configured on the integration."
+                )
             if not _same_endpoint(resolved_host, resolved_port, cfg["host"], cfg["port"]):
                 raise ValueError(
                     "The stored Proxmox token is only sent to the configured "
@@ -3315,11 +3320,6 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 raise ValueError(
                     "The stored Proxmox token requires TLS verification, as "
                     "configured in the integration options."
-                )
-            creds = self.get_proxmox_credentials()
-            if not (creds[0] and creds[1]):
-                raise ValueError(
-                    "No Proxmox API token provided or configured on the integration."
                 )
         return {
             "host": resolved_host,
@@ -3762,6 +3762,11 @@ class HomelableCoordinator(DataUpdateCoordinator):
         elif username and password:
             creds = {"username": username, "password": password, "api_key": ""}
         else:
+            creds = self._unifi_credentials()
+            if not (creds["api_key"] or (creds["username"] and creds["password"])):
+                raise ValueError(
+                    "No UniFi credentials provided or configured on the integration."
+                )
             if not _same_endpoint(resolved_host, resolved_port, cfg["host"], cfg["port"]):
                 raise ValueError(
                     "The stored UniFi credentials are only sent to the configured "
@@ -3773,11 +3778,6 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 raise ValueError(
                     "The stored UniFi credentials require TLS verification, as "
                     "configured in the integration options."
-                )
-            creds = self._unifi_credentials()
-            if not (creds["api_key"] or (creds["username"] and creds["password"])):
-                raise ValueError(
-                    "No UniFi credentials provided or configured on the integration."
                 )
         wanted = {**cfg["modes"], **{k: bool(v) for k, v in (modes or {}).items()}}
         return {

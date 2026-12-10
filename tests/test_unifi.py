@@ -420,6 +420,9 @@ def test_resolve_merges_modes_and_needs_host_and_credentials(hass: HomeAssistant
     bare = HomelableCoordinator(hass, _mock_entry({CONF_UNIFI_HOST: "10.0.0.1"}))
     with pytest.raises(ValueError, match="credentials"):
         bare.resolve_unifi_request()
+    # Nothing stored: another controller must not hear about stored credentials.
+    with pytest.raises(ValueError, match="No UniFi credentials"):
+        bare.resolve_unifi_request(host="10.6.6.6")
 
 
 async def test_trigger_import_records_done_run(hass: HomeAssistant, coord) -> None:  # noqa: ANN001

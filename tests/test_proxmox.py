@@ -669,3 +669,13 @@ async def test_resolve_proxmox_keeps_tls_on_for_the_stored_token(hass) -> None: 
     )["verify_tls"] is False
     lax = HomelableCoordinator(hass, _mock_entry({**_PVE, "proxmox_verify_tls": False}))
     assert lax.resolve_proxmox_request(verify_tls=True)["verify_tls"] is True
+
+
+async def test_resolve_proxmox_without_a_stored_token_says_so(hass) -> None:  # noqa: ANN001
+    # Nothing stored: another host must not hear about a stored token.
+    coord = HomelableCoordinator(hass, _mock_entry({"proxmox_host": "pve.lan"}))
+    with pytest.raises(ValueError, match="No Proxmox API token"):
+        coord.resolve_proxmox_request(host="other.lan")
+    empty = HomelableCoordinator(hass, _mock_entry())
+    with pytest.raises(ValueError, match="No Proxmox API token"):
+        empty.resolve_proxmox_request(host="other.lan")
