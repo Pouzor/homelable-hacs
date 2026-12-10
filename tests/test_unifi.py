@@ -22,6 +22,7 @@ from custom_components.homelable.const import (
     CONF_UNIFI_PORT,
     CONF_UNIFI_SYNC_ENABLED,
     CONF_UNIFI_USERNAME,
+    CONF_UNIFI_VERIFY_TLS,
     DOMAIN,
 )
 from custom_components.homelable.coordinator import HomelableCoordinator
@@ -554,3 +555,18 @@ async def test_options_flow_blank_secrets_keep_stored_ones(hass: HomeAssistant) 
     assert result["data"][CONF_UNIFI_PASSWORD] == "stored-pw"
     assert result["data"][CONF_UNIFI_API_KEY] == "stored-key"
     assert result["data"][CONF_UNIFI_PORT] == 443
+
+
+def test_resolve_keeps_tls_on_for_stored_credentials(hass: HomeAssistant) -> None:
+    """Stored credentials never go to an unverified peer the options would verify (#513)."""
+    strict = HomelableCoordinator(
+        hass, _mock_entry({**_CONFIGURED, CONF_UNIFI_VERIFY_TLS: True})
+    )
+    with pytest.raises(ValueError, match="require TLS verification"):
+        strict.resolve_unifi_request(verify_tls=False)
+    assert strict.resolve_unifi_request()["verify_tls"] is True
+    typed = strict.resolve_unifi_request(verify_tls=False, api_key="k")
+    assert (typed["verify_tls"], typed["api_key"]) == (False, "k")
+    # Options with verification off: the panel may still turn it on.
+    lax = HomelableCoordinator(hass, _mock_entry(_CONFIGURED))
+    assert lax.resolve_unifi_request(verify_tls=True)["verify_tls"] is True

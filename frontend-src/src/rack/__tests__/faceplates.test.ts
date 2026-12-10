@@ -209,3 +209,10 @@ describe('bank', () => {
     expect(ports.map((p) => p.label)).toEqual(['sfp3', 'sfp4'])
   })
 })
+
+describe('AI / LLM server faceplate (port of homelable #585)', () => {
+  it('mounts an AI / LLM server on a 2U GPU-sized plate', () => {
+    expect(suggestFaceplate('ai_server')).toBe('server-2u-bays')
+    expect(UNRACKABLE_TYPES.has('ai_server')).toBe(false)
+  })
+})

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import socket
 import ssl
 import sys
@@ -154,6 +155,9 @@ async def check_node(
     nets = allowed_networks or []
 
     start = time.monotonic()
+    # Set by the ping branches from ping's own stdout; the subprocess wall-clock
+    # is meaningless there (see _ping).
+    rtt_ms: int | None = None
     try:
         match check_method:
             case "ping":
@@ -163,7 +167,7 @@ async def check_node(
                 final_host = _extract_host(host) or host
                 if not _host_is_allowed(final_host, nets):
                     return {"status": "offline", "response_time_ms": None}
-                ok = await _ping(final_host)
+                ok, rtt_ms = await _ping(final_host)
             case "http":
                 ok = await _http_check(host, "http", nets)
             case "https":
@@ -187,12 +191,12 @@ async def check_node(
                 final_host = _extract_host(host) or host
                 if not _host_is_allowed(final_host, nets):
                     return {"status": "offline", "response_time_ms": None}
-                ok = await _ping(final_host)
+                ok, rtt_ms = await _ping(final_host)
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
         return {
             "status": "online" if ok else "offline",
-            "response_time_ms": elapsed_ms,
+            "response_time_ms": rtt_ms if rtt_ms is not None else elapsed_ms,
         }
 
     except Exception as exc:
@@ -209,7 +213,42 @@ def _is_ipv6(host: str) -> bool:
         return False
 
 
-async def _ping(host: str) -> bool:
+# Pulls the per-probe RTT out of ping's stdout: Unix "time=0.344 ms", Windows
+# "time<1ms", and the localized Windows wording ("temps=1ms", "Zeit=1ms") — the
+# "<number>ms" shape survives translation even though the label does not.
+# Deliberately does NOT match the Linux summary line
+# "rtt min/avg/max/mdev = 0.344/0.401/0.459/0.057 ms": after "=" the digits are
+# followed by "/", not by "ms", so the probe lines are the only matches.
+_RTT_RE = re.compile(r"[=<]\s*([\d.,]+)\s*ms")
+
+
+def _parse_rtt_ms(output: str) -> int | None:
+    """Smallest per-probe RTT in ping's stdout, rounded to ms. None if absent.
+
+    The first probe often carries ARP resolution, so the minimum is the fairer
+    reading of the link than the first or the mean. Sub-millisecond LAN replies
+    round down to 0, a truer answer than the ~1000 ms the subprocess wall-clock
+    used to report. Port of homelable #477.
+    """
+    values: list[float] = []
+    for raw in _RTT_RE.findall(output):
+        try:
+            values.append(float(raw.replace(",", ".")))
+        except ValueError:
+            continue
+    if not values:
+        return None
+    return round(min(values))
+
+
+async def _ping(host: str) -> tuple[bool, int | None]:
+    """Ping host. Returns (reachable, rtt_ms); rtt_ms is None if unparseable.
+
+    The RTT comes from ping's own stdout, never from timing the subprocess: 2
+    probes at ping's default 1 s interval take ~1 s of wall-clock however fast
+    the replies come back, so the wall-clock measured ping's pacing rather than
+    the network.
+    """
     # Send 2 probes with a ~2s timeout so a single dropped packet or a slow
     # device (ESPHome, IoT) doesn't flap a node offline. Success = any reply.
     #
@@ -237,11 +276,15 @@ async def _ping(host: str) -> bool:
         args = ["ping", *family, "-c", "2", "-W", "2", "--", host]
     proc = await asyncio.create_subprocess_exec(
         *args,
-        stdout=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    await proc.wait()
-    return proc.returncode == 0
+    # communicate(), not wait(): wait() on a process whose stdout pipe fills up
+    # deadlocks, and the RTT is read from that stdout.
+    stdout, _ = await proc.communicate()
+    if proc.returncode != 0:
+        return False, None
+    return True, _parse_rtt_ms((stdout or b"").decode(errors="replace"))
 
 
 async def _http_check(

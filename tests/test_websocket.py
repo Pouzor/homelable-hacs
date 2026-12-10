@@ -628,6 +628,7 @@ async def test_rescan_shares_the_scan_slot(
     [
         ({}, {"device_id": "nope"}, "not_found"),
         ({"ip": None}, {"device_id": "pd-1"}, "no_ip"),
+        ({"ip": "my-nas.lan"}, {"device_id": "pd-1"}, "no_ip"),
         ({"status": "hidden"}, {"device_id": "pd-1"}, "hidden"),
         ({}, {"device_id": "pd-1", "ports": "1-99999"}, "invalid_port_range"),
     ],
@@ -651,3 +652,19 @@ async def test_scan_run_unknown_id_is_not_found(
     await client.send_json({"id": 1, "type": "homelable/scan/run", "run_id": "nope"})
     msg = await client.receive_json()
     assert msg["error"]["code"] == "not_found"
+
+
+async def test_rescan_targets_the_first_valid_address(
+    hass: HomeAssistant, hass_ws_client, setup_ws  # noqa: ANN001
+) -> None:
+    """A row's IP text may hold a name or junk before an address (homelable #513)."""
+    await _seed_device(setup_ws, ip="nas.lan, 10.0.0.7, 10.0.0.8")
+    fake = AsyncMock(return_value=_device_scan_result([22]))
+    client = await hass_ws_client(hass)
+    with patch("custom_components.homelable.scanner.run_device_scan", fake):
+        await client.send_json({"id": 1, "type": "homelable/scan/rescan", "device_id": "pd-1"})
+        run_id = (await client.receive_json())["result"]["run_id"]
+        await hass.async_block_till_done()
+
+    assert fake.call_args.args == ("10.0.0.7",)
+    assert (await setup_ws.get_run(run_id))["ranges"] == ["10.0.0.7/32"]

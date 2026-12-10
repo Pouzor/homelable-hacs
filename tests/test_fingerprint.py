@@ -246,3 +246,50 @@ def test_ip_kvm_titles_suggest_kvm_node_type(title: str) -> None:
     sig = match_service(80, "tcp", banner=None, http_signals={"title": title, "headers": {}})
     assert sig is not None
     assert sig["suggested_node_type"] == "kvm"
+
+
+# ─── 5000/5001 are not Synology by themselves; AI / LLM servers (homelable #585) ──
+
+
+@pytest.mark.parametrize("port", [5000, 5001])
+def test_a_bare_dsm_port_is_not_a_nas(port: int) -> None:
+    # AirPlay, Flask, KoboldCpp… share these ports with Synology DSM.
+    assert fingerprint.suggest_node_type([{"port": port, "protocol": "tcp"}]) != "nas"
+
+
+def test_5001_without_a_dsm_signal_is_not_synology() -> None:
+    sig = fingerprint.match_service(5001, "tcp")
+    assert sig is not None
+    assert sig["service_name"] == "HTTPS Alt"
+
+
+@pytest.mark.parametrize(
+    "port_entry",
+    [
+        {"port": 5001, "protocol": "tcp", "banner": "Synology DSM"},
+        {"port": 5001, "protocol": "tcp", "http_signals": {"title": "Synology DiskStation"}},
+        {"port": 5000, "protocol": "tcp", "banner": "synology"},
+    ],
+)
+def test_a_confirmed_dsm_is_still_a_nas(port_entry: dict) -> None:
+    assert fingerprint.suggest_node_type([port_entry]) == "nas"
+
+
+@pytest.mark.parametrize(
+    "port_entry",
+    [
+        {"port": 11434, "protocol": "tcp"},
+        {"port": 5001, "protocol": "tcp", "http_signals": {"title": "KoboldCpp"}},
+        {"port": 8188, "protocol": "tcp"},
+        {"port": 8080, "protocol": "tcp", "http_signals": {"title": "Open WebUI"}},
+    ],
+)
+def test_llm_servers_suggest_ai_server(port_entry: dict) -> None:
+    assert fingerprint.suggest_node_type([port_entry]) == "ai_server"
+
+
+def test_ai_server_outranks_a_plain_server_but_not_a_nas() -> None:
+    ports = [{"port": 22, "protocol": "tcp"}, {"port": 11434, "protocol": "tcp"}]
+    assert fingerprint.suggest_node_type(ports) == "ai_server"
+    nas = [{"port": 5000, "protocol": "tcp", "banner": "DSM"}, {"port": 11434, "protocol": "tcp"}]
+    assert fingerprint.suggest_node_type(nas) == "nas"

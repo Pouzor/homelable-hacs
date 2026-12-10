@@ -1863,3 +1863,151 @@ async def test_check_node_unknown_id_returns_none(coord) -> None:  # noqa: ANN00
     ):
         assert await coord.async_check_node("nope") is None
     fake.assert_not_awaited()
+
+
+# ─── Scan matching: lease reuse (homelable #545) and mDNS names (#658) ──────
+
+
+async def _run_scan(coord, devices: list[dict]) -> list[dict]:  # noqa: ANN001
+    with patch(
+        "custom_components.homelable.coordinator.scanner.run_scan",
+        AsyncMock(return_value=devices),
+    ):
+        await coord.trigger_scan()
+        await coord.hass.async_block_till_done(wait_background_tasks=True)
+    return (await coord._get_pending())["devices"]
+
+
+@pytest.mark.asyncio
+async def test_scan_does_not_overwrite_a_row_with_another_mac_on_lease_reuse(coord) -> None:  # noqa: ANN001
+    pending = await coord._get_pending()
+    pending["devices"].append(
+        {"id": "pd-old", "ip": "10.0.0.5", "mac": "aa:aa:aa:aa:aa:aa",
+         "hostname": "old-laptop", "status": "pending"}
+    )
+    dev = {**_scan_device("10.0.0.5", mac="bb:bb:bb:bb:bb:bb"), "hostname": "new-phone"}
+
+    rows = await _run_scan(coord, [dev])
+
+    old = next(r for r in rows if r["id"] == "pd-old")
+    assert (old["mac"], old["hostname"]) == ("aa:aa:aa:aa:aa:aa", "old-laptop")
+    new = next(r for r in rows if r["id"] != "pd-old")
+    assert (new["ip"], new["mac"], new["hostname"]) == (
+        "10.0.0.5", "bb:bb:bb:bb:bb:bb", "new-phone",
+    )
+
+
+@pytest.mark.asyncio
+async def test_scan_ip_match_fills_a_row_without_mac(coord) -> None:  # noqa: ANN001
+    pending = await coord._get_pending()
+    pending["devices"].append({"id": "pd-1", "ip": "10.0.0.5", "status": "pending"})
+
+    rows = await _run_scan(coord, [_scan_device("10.0.0.5", mac="bb:bb:bb:bb:bb:bb")])
+
+    assert len(rows) == 1
+    assert rows[0]["mac"] == "bb:bb:bb:bb:bb:bb"
+
+
+@pytest.mark.asyncio
+async def test_scan_without_mac_still_refreshes_the_row_by_ip(coord) -> None:  # noqa: ANN001
+    pending = await coord._get_pending()
+    pending["devices"].append(
+        {"id": "pd-1", "ip": "10.0.0.5", "mac": "aa:aa:aa:aa:aa:aa", "status": "pending"}
+    )
+    dev = {**_scan_device("10.0.0.5"), "hostname": "printer.lan"}
+
+    rows = await _run_scan(coord, [dev])
+
+    assert len(rows) == 1
+    assert rows[0]["hostname"] == "printer.lan"
+
+
+@pytest.mark.asyncio
+async def test_scan_mac_match_wins_over_an_ip_match(coord) -> None:  # noqa: ANN001
+    pending = await coord._get_pending()
+    pending["devices"].extend([
+        {"id": "pd-ip", "ip": "10.0.0.5", "status": "pending"},
+        {"id": "pd-mac", "ip": "10.0.0.9", "mac": "bb:bb:bb:bb:bb:bb", "status": "pending"},
+    ])
+    dev = {**_scan_device("10.0.0.5", mac="BB:BB:BB:BB:BB:BB"), "hostname": "moved"}
+
+    rows = await _run_scan(coord, [dev])
+
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["pd-mac"]["hostname"] == "moved"
+    assert by_id["pd-ip"].get("hostname") is None
+
+
+@pytest.mark.asyncio
+async def test_scan_mdns_name_fills_only_a_nameless_row(coord) -> None:  # noqa: ANN001
+    pending = await coord._get_pending()
+    pending["devices"].extend([
+        {"id": "pd-named", "ip": "10.0.0.5", "hostname": "my-nas", "status": "pending"},
+        {"id": "pd-bare", "ip": "10.0.0.6", "status": "pending"},
+    ])
+    named = {**_scan_device("10.0.0.5"), "mdns_hostname": "synology.local"}
+    bare = {**_scan_device("10.0.0.6"), "mdns_hostname": "shelly1.local"}
+    new = {**_scan_device("10.0.0.7"), "mdns_hostname": "esp.local"}
+
+    rows = await _run_scan(coord, [named, bare, new])
+
+    by_ip = {r["ip"]: r for r in rows}
+    assert by_ip["10.0.0.5"]["hostname"] == "my-nas"
+    assert by_ip["10.0.0.6"]["hostname"] == "shelly1.local"
+    assert by_ip["10.0.0.7"]["hostname"] == "esp.local"
+
+
+# ─── Mesh approve keeps the user's properties (homelable #624 / #542) ───────
+
+
+def _mesh_row(source: str, **extra) -> dict:  # noqa: ANN003
+    kind = "zwave" if source == "zwave" else "zigbee"
+    return {
+        "id": f"pd-{kind}",
+        "ip": None,
+        "mac": None,
+        "hostname": "Sensor",
+        "services": [],
+        "suggested_type": f"{kind}_enddevice",
+        "source": source,
+        "status": "pending",
+        "properties": [
+            {"key": "Room", "value": "Kitchen", "icon": None, "visible": True},
+            {"key": "Vendor", "value": "stale", "icon": None, "visible": True},
+        ],
+        "data_extras": {
+            "ieee_address": f"0x{kind}01",
+            "vendor": "Aqara",
+            "model": "WSDCGQ11LM",
+            "lqi": 180 if kind == "zigbee" else None,
+            "parent_id": None,
+        },
+        **extra,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["zigbee", "zwave"])
+@pytest.mark.parametrize("batch", [False, True])
+async def test_approve_mesh_device_keeps_user_properties(coord, source, batch) -> None:  # noqa: ANN001
+    pending = await coord._get_pending()
+    row = _mesh_row(source)
+    pending["devices"].append(row)
+    await coord._save_pending()
+
+    if batch:
+        await coord.approve_batch([row["id"]])
+    else:
+        await coord.approve_pending(row["id"])
+
+    node = next(
+        n for n in (await coord.get_canvas())["nodes"] if n.get("device_id") == row["id"]
+        or n.get("label") == "Sensor"
+    )
+    by_key = {p["key"]: p for p in node["properties"]}
+    # The user's own row survives the radio facts...
+    assert by_key["Room"]["value"] == "Kitchen"
+    assert by_key["Room"]["visible"] is True
+    # ...and a radio fact the user already showed gets the fresh value, still shown.
+    assert by_key["Vendor"]["value"] == "Aqara"
+    assert by_key["Vendor"]["visible"] is True

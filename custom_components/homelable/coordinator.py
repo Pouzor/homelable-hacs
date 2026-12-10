@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import ipaddress
 import logging
 import uuid
 from collections.abc import Callable
@@ -222,16 +223,42 @@ def _match_pending_by_ip_or_mac(
     Proxmox (which may have no IP but a known NIC MAC) instead of doubling up.
     IP is compared per address: a row drawn on a canvas may hold several
     (``"fe80::1, 192.168.1.5"``), and a scan of either is that same device.
+
+    A MAC match always wins over an IP match. A bare IP match is only trusted
+    when the row has no MAC yet or the scan brought none: DHCP hands a reused
+    lease to a new device, and a different MAC on file means a different
+    device (homelable #545).
     """
     norm = proxmox.normalize_mac(mac)
+    ip_hit: dict[str, Any] | None = None
     for d in devices:
         if d.get("status") == "hidden":
             continue
-        if ip and ip in _ip_tokens(d.get("ip")):
+        row_mac = proxmox.normalize_mac(d.get("mac"))
+        if norm and row_mac == norm:
             return d
-        if norm and proxmox.normalize_mac(d.get("mac")) == norm:
-            return d
-    return None
+        if (
+            ip_hit is None
+            and ip
+            and ip in _ip_tokens(d.get("ip"))
+            and (not row_mac or norm is None)
+        ):
+            ip_hit = d
+    return ip_hit
+
+
+def _valid_ip(value: str) -> str | None:
+    """``value`` as a canonical IP address, or None when it is not one."""
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def _same_endpoint(host: str, port: int, cfg_host: str, cfg_port: int) -> bool:
+    """Whether a request names the configured endpoint (case, root dot ignored)."""
+    norm = host.strip().rstrip(".").lower()
+    return bool(norm) and norm == cfg_host.strip().rstrip(".").lower() and port == cfg_port
 
 
 def _iso(moment: datetime) -> str:
@@ -2494,7 +2521,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
                         "id": f"pd-{uuid.uuid4().hex[:8]}",
                         "ip": dev["ip"],
                         "mac": norm_mac,
-                        "hostname": dev.get("hostname"),
+                        "hostname": dev.get("hostname") or dev.get("mdns_hostname"),
                         "os": dev.get("os"),
                         "open_ports": dev.get("open_ports", []),
                         "services": dev.get("services", []),
@@ -2515,7 +2542,10 @@ class HomelableCoordinator(DataUpdateCoordinator):
                     {
                         "ip": existing.get("ip") or dev["ip"],
                         "mac": norm_mac or existing.get("mac"),
-                        "hostname": dev.get("hostname") or existing.get("hostname"),
+                        # An mDNS name only fills a row that has none (#658).
+                        "hostname": dev.get("hostname")
+                        or existing.get("hostname")
+                        or dev.get("mdns_hostname"),
                         "os": dev.get("os") or existing.get("os"),
                         "open_ports": dev.get("open_ports", []),
                         "services": inventory_sync.merge_services(
@@ -2605,9 +2635,12 @@ class HomelableCoordinator(DataUpdateCoordinator):
         row = next((d for d in pending["devices"] if d.get("id") == device_id), None)
         if row is None:
             raise DeviceScanError("not_found", "Device not found")
-        ips = _ip_tokens(row.get("ip"))
+        # Only a token that parses as an address becomes the /32 target: a row
+        # may carry several observed addresses, or text typed in the editor
+        # (homelable #513). The first valid one is scanned.
+        ips = [ip for ip in map(_valid_ip, _ip_tokens(row.get("ip"))) if ip]
         if not ips:
-            raise DeviceScanError("no_ip", "Device has no IP address to scan")
+            raise DeviceScanError("no_ip", "Device has no valid IP address to scan")
         if row.get("status") == "hidden":
             raise DeviceScanError("hidden", "Device is hidden")
         if self._scan_run_id is not None:
@@ -3256,25 +3289,45 @@ class HomelableCoordinator(DataUpdateCoordinator):
 
         A blank token in the request falls back to the entry-stored credential —
         the HA-native analogue of the standalone env-token fallback, so the panel
-        never has to hold the secret. Raises ``ValueError`` when no host/token can
-        be resolved.
+        never has to hold the secret. That stored token is only ever sent to the
+        stored host and port, and never with TLS verification off when the
+        options keep it on (homelable #513). A token typed in the request must
+        bring both fields. Raises ``ValueError`` when no host/token can be
+        resolved.
         """
         cfg = self.get_proxmox_config()
-        cfg_id, cfg_secret = self.get_proxmox_credentials()
-        resolved = {
-            "host": host or cfg["host"],
-            "port": int(port or cfg["port"]),
-            "token_id": token_id or cfg_id,
-            "token_secret": token_secret or cfg_secret,
-            "verify_tls": cfg["verify_tls"] if verify_tls is None else bool(verify_tls),
-        }
-        if not resolved["host"]:
+        resolved_host = host or cfg["host"]
+        resolved_port = int(port or cfg["port"])
+        resolved_tls = cfg["verify_tls"] if verify_tls is None else bool(verify_tls)
+        if not resolved_host:
             raise ValueError("No Proxmox host provided or configured.")
-        if not resolved["token_id"] or not resolved["token_secret"]:
-            raise ValueError(
-                "No Proxmox API token provided or configured on the integration."
-            )
-        return resolved
+        if token_id or token_secret:
+            if not (token_id and token_secret):
+                raise ValueError("Provide both Proxmox token fields.")
+            creds = (token_id, token_secret)
+        else:
+            if not _same_endpoint(resolved_host, resolved_port, cfg["host"], cfg["port"]):
+                raise ValueError(
+                    "The stored Proxmox token is only sent to the configured "
+                    "server — enter a token for another host."
+                )
+            if cfg["verify_tls"] and not resolved_tls:
+                raise ValueError(
+                    "The stored Proxmox token requires TLS verification, as "
+                    "configured in the integration options."
+                )
+            creds = self.get_proxmox_credentials()
+            if not (creds[0] and creds[1]):
+                raise ValueError(
+                    "No Proxmox API token provided or configured on the integration."
+                )
+        return {
+            "host": resolved_host,
+            "port": resolved_port,
+            "token_id": creds[0],
+            "token_secret": creds[1],
+            "verify_tls": resolved_tls,
+        }
 
     async def import_proxmox_pending(
         self,
@@ -3694,7 +3747,8 @@ class HomelableCoordinator(DataUpdateCoordinator):
         the stored ones. The stored credentials are only ever sent to the
         stored controller: a panel request naming another host must bring its
         own, or the password / key would go to any address typed in the form
-        (the standalone guards its env key the same way). Raises ``ValueError``
+        (the standalone guards its env key the same way), and never with TLS
+        verification off when the options keep it on. Raises ``ValueError``
         when no host or credentials can be resolved.
         """
         cfg = self.get_unifi_config()
@@ -3708,14 +3762,17 @@ class HomelableCoordinator(DataUpdateCoordinator):
         elif username and password:
             creds = {"username": username, "password": password, "api_key": ""}
         else:
-            same = (
-                resolved_host.lower().rstrip(".") == cfg["host"].lower().rstrip(".")
-                and resolved_port == cfg["port"]
-            )
-            if not same:
+            if not _same_endpoint(resolved_host, resolved_port, cfg["host"], cfg["port"]):
                 raise ValueError(
                     "The stored UniFi credentials are only sent to the configured "
                     "controller — enter credentials for another controller."
+                )
+            # Turning off a verification the options keep on would hand the
+            # stored secret to an unverified peer (homelable #513).
+            if cfg["verify_tls"] and verify_tls is not None and not verify_tls:
+                raise ValueError(
+                    "The stored UniFi credentials require TLS verification, as "
+                    "configured in the integration options."
                 )
             creds = self._unifi_credentials()
             if not (creds["api_key"] or (creds["username"] and creds["password"])):

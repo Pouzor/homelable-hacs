@@ -364,6 +364,30 @@ def _fill_tracker_name(host: dict[str, Any], names: TrackerNames) -> None:
         host["hostname"] = name
 
 
+def _name_mdns_host(host: dict[str, Any], names: TrackerNames) -> None:
+    """Name an mDNS-only host: a device_tracker name wins over the mDNS one.
+
+    Name order is reverse DNS > device_tracker > mDNS everywhere. The name a
+    user gave the device in the router beats the one the device announces.
+    """
+    announced = host.get("hostname")
+    host["hostname"] = None
+    _fill_tracker_name(host, names)
+    if not host.get("hostname"):
+        host["hostname"] = announced
+
+
+def _offer_mdns_name(device: dict[str, Any] | None, name: str | None) -> None:
+    """Offer the mDNS name of a TCP-found host as ``mdns_hostname``.
+
+    Only for a host that came out of the scan with no name. It is kept apart
+    from ``hostname`` because the scan writes ``hostname`` over the inventory
+    row's: an mDNS name may only fill a row that has none (homelable #658).
+    """
+    if device is not None and name and not device.get("hostname"):
+        device["mdns_hostname"] = name
+
+
 def _arp_table_hosts(network: str) -> dict[str, dict[str, Any]]:
     """Read OS ARP cache for hosts in the target network. Linux + macOS."""
     try:
@@ -687,7 +711,9 @@ async def _mdns_discover(
                     continue
                 discovered[ip] = {
                     "ip": ip,
-                    "hostname": info.server,
+                    # zeroconf returns the FQDN with its root dot
+                    # ("shelly1.local."); keep the form a user types.
+                    "hostname": (info.server or "").rstrip(".") or None,
                     "mac": None,
                     "os": None,
                     "open_ports": (
@@ -859,14 +885,21 @@ async def run_scan(
 
         if not _is_cancelled(run_id):
             mdns_hosts = await mdns_task
+            by_ip = {dev.get("ip"): dev for dev in devices}
             for host in mdns_hosts:
                 if _is_cancelled(run_id):
                     break
                 ip = host["ip"]
-                if ip in exclude_ips or ip in seen_ips:
+                if ip in exclude_ips:
+                    continue
+                if ip in seen_ips:
+                    # Already found by the TCP pass, with richer data: keep all
+                    # of it, but let mDNS name a host that reverse DNS and the
+                    # device trackers could not (homelable #658).
+                    _offer_mdns_name(by_ip.get(ip), host.get("hostname"))
                     continue
                 seen_ips.add(ip)
-                _fill_tracker_name(host, tracker_names)
+                _name_mdns_host(host, tracker_names)
                 enriched = await _enrich(host, discovery_source="mdns")
                 devices.append(enriched)
                 # mDNS is single-shot: emit discovery + enrichment together so
