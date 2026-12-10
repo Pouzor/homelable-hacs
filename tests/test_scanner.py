@@ -875,3 +875,61 @@ def test_tracker_names_skips_trackers_without_a_name() -> None:
 
 def test_tracker_names_without_hass_is_empty() -> None:
     assert scanner._tracker_names(None) == ({}, {})
+
+
+# ─── mDNS names (port of homelable #658) ─────────────────────────────────────
+
+
+async def _scan_with_mdns(hass, tcp_hosts: list[dict], mdns_hosts: list[dict]) -> list[dict]:
+    async def _fake_scan(target: str, **_kw) -> list[dict]:
+        return tcp_hosts
+
+    async def _mdns(*_args, **_kwargs) -> list[dict]:
+        return mdns_hosts
+
+    with (
+        patch.object(scanner, "_scan_target", _fake_scan),
+        patch.object(scanner, "_mdns_discover", _mdns),
+    ):
+        return await scanner.run_scan(["192.168.178.0/24"], hass=hass)
+
+
+async def test_scan_offers_the_mdns_name_of_a_nameless_tcp_host(hass) -> None:
+    devices = await _scan_with_mdns(
+        hass,
+        [_bare_host("192.168.178.20")],
+        [_bare_host("192.168.178.20", hostname="shelly1.local")],
+    )
+    assert len(devices) == 1
+    assert devices[0]["discovery_source"] == "tcp"
+    # Kept apart from `hostname`: it may only fill an inventory row with none.
+    assert devices[0]["hostname"] is None
+    assert devices[0]["mdns_hostname"] == "shelly1.local"
+
+
+async def test_scan_offers_no_mdns_name_when_the_tcp_host_is_named(hass) -> None:
+    devices = await _scan_with_mdns(
+        hass,
+        [_bare_host("192.168.178.20", hostname="nas.lan")],
+        [_bare_host("192.168.178.20", hostname="shelly1.local")],
+    )
+    assert devices[0]["hostname"] == "nas.lan"
+    assert "mdns_hostname" not in devices[0]
+
+
+async def test_scan_prefers_the_tracker_name_over_the_mdns_name(hass) -> None:
+    """Name order: reverse DNS > device_tracker > mDNS, mDNS-only hosts included."""
+    hass.states.async_set(
+        "device_tracker.speaker", "home", {"ip": "192.168.178.70", "host_name": "kueche"}
+    )
+    devices = await _scan_with_mdns(
+        hass, [], [_bare_host("192.168.178.70", hostname="sonos-1234.local")]
+    )
+    assert devices[0]["hostname"] == "kueche"
+
+
+async def test_scan_keeps_the_mdns_name_without_a_tracker(hass) -> None:
+    devices = await _scan_with_mdns(
+        hass, [], [_bare_host("192.168.178.70", hostname="sonos-1234.local")]
+    )
+    assert devices[0]["hostname"] == "sonos-1234.local"

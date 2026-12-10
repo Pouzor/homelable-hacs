@@ -112,7 +112,7 @@ async def test_check_node_http_rejects_metadata_endpoint() -> None:
 
 
 async def test_check_node_ping_rejects_loopback_by_default() -> None:
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)) as mock:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))) as mock:
         result = await status_checker.check_node(
             "ping", None, "127.0.0.1", allowed_networks=[]
         )

@@ -49,6 +49,7 @@ import { selectInterfaceIsLight, useThemeStore } from '@/stores/themeStore'
 import { canvasApi, designsApi } from '@/api/client'
 import { hydrateCanvasPayload } from '@/utils/canvasPayload'
 import { decideCanvasLoad } from '@/utils/canvasLoadDecision'
+import { outgoingDesignDirty } from '@/utils/designSwitch'
 import { demoNodes, demoEdges } from '@/utils/demoData'
 import { useStatusPolling } from '@/hooks/useStatusPolling'
 import { useRackStore } from '@/rack/store'
@@ -273,7 +274,10 @@ export default function App() {
       // If the previous design was deleted (no longer in the list), don't try to
       // save into it — just load the newly-selected design.
       const oldStillExists = oldId ? useDesignStore.getState().designs.some((d) => d.id === oldId) : false
-      if (oldId && oldId !== activeDesignId && oldStillExists) {
+      // Save only a design with unsaved edits: a save replaces the stored copy,
+      // so saving one this panel only looked at would wipe edits another tab
+      // made since it loaded (homelable #659).
+      if (oldId && oldId !== activeDesignId && oldStillExists && outgoingDesignDirty(designTypeOf(oldId))) {
         // Save current (old) canvas before switching. handleSave is called with
         // the old id so data lands under the correct design_id.
         const targetId = activeDesignId

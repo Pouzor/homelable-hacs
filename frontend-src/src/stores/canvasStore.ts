@@ -15,7 +15,6 @@ import { generateUUID } from '@/utils/uuid'
 import { normalizeHandle, removedHandleIds, handleCountField, sideDefault, handleId, SIDES } from '@/utils/handleUtils'
 import { applyOpacity } from '@/utils/colorUtils'
 import { isValidCidr, isZoneSubnetCandidate } from '@/utils/subnet'
-import { CONTAINER_MODE_TYPES } from '@/utils/virtualEdgeParent'
 import {
   changedFactFields,
   factsBaselineOf,
@@ -269,6 +268,14 @@ interface CanvasState {
   setProxmoxContainerMode: (proxmoxId: string, enabled: boolean) => void
   setNodeZIndex: (id: string, zIndex: number) => void
   setNodeSize: (id: string, size: { width?: number; height?: number }) => void
+  /**
+   * Raise a node's stored height so its content fits, never lower it
+   * (homelable #661). Layout-driven, not a user edit: it does not mark the
+   * canvas unsaved, so a canvas that grows a card on load is not flagged dirty.
+   * An edit that caused the growth already dirtied it, and the next save
+   * persists the new height.
+   */
+  growNodeHeight: (id: string, height: number) => void
   editingGroupRectId: string | null
   setEditingGroupRectId: (id: string | null) => void
   editingTextId: string | null
@@ -509,15 +516,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       let nodes = state.nodes.map((n) => {
         if (n.id !== id) return n
         const updated: Node<NodeData> = { ...n, data: { ...n.data, ...data } }
-        // When properties change, clear stored height so the node auto-sizes to fit new content.
-        // A container-mode host (vm/lxc/docker_host) keeps a manually-set height: resetting it
-        // snaps the container back to auto-fit size and scrambles its nested children.
-        // proxmox is always excluded (legacy behavior); the other container types are excluded
-        // only while actually in container mode.
-        const isContainerHost = CONTAINER_MODE_TYPES.has(n.data.type) && !!n.data.container_mode
-        if ('properties' in data && n.data.type !== 'proxmox' && n.data.type !== 'groupRect' && !isContainerHost) {
-          updated.height = undefined
-        }
+        // A stored height is kept on every edit (homelable #661): it acts as a
+        // minimum, and BaseNode grows it through growNodeHeight when new
+        // content no longer fits. Clearing it here threw away a manual resize.
         if ('parent_id' in data) {
           const newParentId = data.parent_id ?? undefined
           if (!newParentId && n.parentId) {
@@ -719,6 +720,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }),
       hasUnsavedChanges: true,
     })),
+
+  growNodeHeight: (id, height) =>
+    set((state) => {
+      const target = Math.ceil(height)
+      const node = state.nodes.find((n) => n.id === id)
+      if (!node || node.height == null || target <= node.height) return state
+      return { nodes: state.nodes.map((n) => n.id === id ? { ...n, height: target } : n) }
+    }),
 
   setEditingGroupRectId: (id) => set({ editingGroupRectId: id }),
 

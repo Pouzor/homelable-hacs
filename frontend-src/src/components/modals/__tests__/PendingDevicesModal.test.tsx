@@ -632,3 +632,33 @@ describe('PendingDevicesModal — table view', () => {
     await waitFor(() => expect(screen.getAllByText('charlie').length).toBeGreaterThan(1))
   })
 })
+
+describe('PendingDevicesModal — search (port of homelable #526)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    // The card/table choice is remembered per browser; an earlier test leaves "table".
+    localStorage.clear()
+    mockHidden.mockResolvedValue({ data: [] } as never)
+  })
+
+  it('finds a device by the curated label shown on its card', async () => {
+    // A canvas-drawn device often carries only `label`: no hostname, no friendly_name.
+    const named = { ...DEVICE_IP, id: 'dev-named', hostname: null, label: 'Router', discovery_source: 'canvas' }
+    mockPending.mockResolvedValue({ data: [DEVICE_IP, named] } as never)
+    render(<PendingDevicesModal {...baseProps} />)
+    await waitFor(() => expect(screen.getByTestId('pending-card-dev-named')).toBeInTheDocument())
+    fireEvent.change(screen.getByPlaceholderText(/Search/), { target: { value: 'router' } })
+    expect(screen.getByTestId('pending-card-dev-named')).toBeInTheDocument()
+    expect(screen.queryByTestId('pending-card-dev-a')).not.toBeInTheDocument()
+  })
+
+  it('finds a device by its type', async () => {
+    const nas = { ...DEVICE_IP, id: 'dev-nas', hostname: 'box', type: 'nas' }
+    mockPending.mockResolvedValue({ data: [DEVICE_IP, nas] } as never)
+    render(<PendingDevicesModal {...baseProps} />)
+    await waitFor(() => expect(screen.getByTestId('pending-card-dev-nas')).toBeInTheDocument())
+    fireEvent.change(screen.getByPlaceholderText(/Search/), { target: { value: 'nas' } })
+    expect(screen.getByTestId('pending-card-dev-nas')).toBeInTheDocument()
+    expect(screen.queryByTestId('pending-card-dev-a')).not.toBeInTheDocument()
+  })
+})

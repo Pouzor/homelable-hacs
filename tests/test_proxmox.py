@@ -625,3 +625,57 @@ async def test_ws_import_returns_inventory(hass, hass_ws_client, setup_ws) -> No
     # the row it draws (homelable #388).
     rows = {r["data_extras"]["ieee_address"]: r["id"] for r in (await setup_ws._get_pending())["devices"]}
     assert {n["ieee_address"]: n["device_id"] for n in msg["result"]["nodes"]} == rows
+
+
+# ─── Stored token stays with the stored server (homelable #513) ──────────────
+
+_PVE = {
+    "proxmox_host": "pve.lan",
+    "proxmox_port": 8006,
+    "proxmox_token_id": "u@pam!t",
+    "proxmox_token_secret": "secret",
+    "proxmox_verify_tls": True,
+}
+
+
+async def test_resolve_proxmox_never_sends_the_stored_token_elsewhere(hass) -> None:  # noqa: ANN001
+    coord = HomelableCoordinator(hass, _mock_entry(_PVE))
+    with pytest.raises(ValueError, match="only sent to the configured server"):
+        coord.resolve_proxmox_request(host="evil.example")
+    with pytest.raises(ValueError, match="only sent to the configured server"):
+        coord.resolve_proxmox_request(port=8443)
+    # The stored host, however it is spelled, still gets the stored token.
+    assert coord.resolve_proxmox_request(host="PVE.lan.")["token_secret"] == "secret"
+
+
+async def test_resolve_proxmox_needs_both_typed_token_fields(hass) -> None:  # noqa: ANN001
+    coord = HomelableCoordinator(hass, _mock_entry(_PVE))
+    with pytest.raises(ValueError, match="both Proxmox token fields"):
+        coord.resolve_proxmox_request(host="other.lan", token_id="x@pam!t")
+    with pytest.raises(ValueError, match="both Proxmox token fields"):
+        coord.resolve_proxmox_request(token_secret="typed")
+    # A typed token may go to any host, and is never mixed with the stored one.
+    req = coord.resolve_proxmox_request(host="other.lan", token_id="x@pam!t", token_secret="s2")
+    assert (req["host"], req["token_id"], req["token_secret"]) == ("other.lan", "x@pam!t", "s2")
+
+
+async def test_resolve_proxmox_keeps_tls_on_for_the_stored_token(hass) -> None:  # noqa: ANN001
+    coord = HomelableCoordinator(hass, _mock_entry(_PVE))
+    with pytest.raises(ValueError, match="requires TLS verification"):
+        coord.resolve_proxmox_request(verify_tls=False)
+    # A typed token may turn verification off; stricter than configured is fine.
+    assert coord.resolve_proxmox_request(
+        verify_tls=False, token_id="x@pam!t", token_secret="s2"
+    )["verify_tls"] is False
+    lax = HomelableCoordinator(hass, _mock_entry({**_PVE, "proxmox_verify_tls": False}))
+    assert lax.resolve_proxmox_request(verify_tls=True)["verify_tls"] is True
+
+
+async def test_resolve_proxmox_without_a_stored_token_says_so(hass) -> None:  # noqa: ANN001
+    # Nothing stored: another host must not hear about a stored token.
+    coord = HomelableCoordinator(hass, _mock_entry({"proxmox_host": "pve.lan"}))
+    with pytest.raises(ValueError, match="No Proxmox API token"):
+        coord.resolve_proxmox_request(host="other.lan")
+    empty = HomelableCoordinator(hass, _mock_entry())
+    with pytest.raises(ValueError, match="No Proxmox API token"):
+        empty.resolve_proxmox_request(host="other.lan")

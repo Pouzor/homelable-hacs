@@ -1,5 +1,6 @@
 """Tests for the status_checker module."""
-from unittest.mock import AsyncMock, patch
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -35,7 +36,7 @@ async def test_check_no_host_returns_unknown() -> None:
 @pytest.mark.asyncio
 async def test_check_ping_online() -> None:
     """Successful ping → online with response_time_ms set."""
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)):
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))):
         result = await status_checker.check_node("ping", None, "10.0.0.1")
     assert result["status"] == "online"
     assert isinstance(result["response_time_ms"], int)
@@ -44,7 +45,7 @@ async def test_check_ping_online() -> None:
 @pytest.mark.asyncio
 async def test_check_ping_offline() -> None:
     """Failed ping → offline."""
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=False)):
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(False, None))):
         result = await status_checker.check_node("ping", None, "10.0.0.1")
     assert result["status"] == "offline"
 
@@ -52,7 +53,7 @@ async def test_check_ping_offline() -> None:
 @pytest.mark.asyncio
 async def test_check_uses_target_over_ip() -> None:
     """target wins over ip when both provided."""
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)) as mock:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))) as mock:
         await status_checker.check_node("ping", "host.local", "10.0.0.1")
     mock.assert_awaited_once_with("host.local")
 
@@ -60,7 +61,7 @@ async def test_check_uses_target_over_ip() -> None:
 @pytest.mark.asyncio
 async def test_check_ip_first_value_when_comma_separated() -> None:
     """Multi-IP field uses only the first address."""
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)) as mock:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))) as mock:
         await status_checker.check_node("ping", None, "10.0.0.1, 10.0.0.2")
     mock.assert_awaited_once_with("10.0.0.1")
 
@@ -73,7 +74,7 @@ async def test_check_ping_strips_url_target() -> None:
     URL even for ping checks; the scheme used to break resolution and the
     device was wrongly reported offline.
     """
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)) as mock:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))) as mock:
         await status_checker.check_node("ping", "http://192.168.1.10:8080", None)
     mock.assert_awaited_once_with("192.168.1.10")
 
@@ -81,7 +82,7 @@ async def test_check_ping_strips_url_target() -> None:
 @pytest.mark.asyncio
 async def test_check_ping_strips_host_port_target() -> None:
     """A `host:port` ping target is reduced to the bare host."""
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)) as mock:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))) as mock:
         await status_checker.check_node("ping", "host.local:8080", None)
     mock.assert_awaited_once_with("host.local")
 
@@ -128,7 +129,7 @@ async def test_check_ssh_uses_port_22() -> None:
 @pytest.mark.asyncio
 async def test_check_unknown_method_falls_back_to_ping() -> None:
     """Unknown check_method silently uses ping."""
-    with patch.object(status_checker, "_ping", AsyncMock(return_value=True)) as mock:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))) as mock:
         await status_checker.check_node("bogus", None, "10.0.0.1")
     mock.assert_awaited_once()
 
@@ -479,3 +480,89 @@ async def test_check_service_raw_print_port_is_unknown() -> None:
             status = await status_checker.check_service(svc, "10.0.0.5")
         assert status == "unknown"
         mock.assert_not_called()
+
+
+# --- _ping RTT parsing (port of homelable #477) ---
+
+LINUX_PING_OUTPUT = """PING 192.168.1.1 (192.168.1.1) 56(84) bytes of data.
+64 bytes from 192.168.1.1: icmp_seq=1 ttl=64 time=0.812 ms
+64 bytes from 192.168.1.1: icmp_seq=2 ttl=64 time=0.344 ms
+
+--- 192.168.1.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1001ms
+rtt min/avg/max/mdev = 0.344/0.578/0.812/0.234 ms
+"""
+
+
+def _fake_proc(returncode: int, stdout: bytes):
+    async def fake_exec(*args, **kwargs):
+        fake_exec.kwargs = kwargs
+        proc = MagicMock()
+        proc.returncode = returncode
+        proc.communicate = AsyncMock(return_value=(stdout, b""))
+        # wait() on a filled pipe deadlocks, so it must not be what _ping calls.
+        proc.wait = AsyncMock(side_effect=AssertionError("must use communicate()"))
+        return proc
+
+    return fake_exec
+
+
+def test_parse_rtt_reads_probe_lines_not_the_summary() -> None:
+    # min of the two probes (0.344) rounded; not "time 1001ms", not the rtt line.
+    assert status_checker._parse_rtt_ms(LINUX_PING_OUTPUT) == 0
+
+
+def test_parse_rtt_takes_the_minimum_probe() -> None:
+    output = (
+        "64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=42.5 ms\n"
+        "64 bytes from 10.0.0.1: icmp_seq=2 ttl=64 time=12.4 ms\n"
+    )
+    assert status_checker._parse_rtt_ms(output) == 12
+
+
+def test_parse_rtt_windows_and_localized_wording() -> None:
+    assert status_checker._parse_rtt_ms("Reply from 10.0.0.1: bytes=32 time<1ms TTL=64") == 1
+    assert status_checker._parse_rtt_ms("Reponse de 10.0.0.1 : octets=32 temps=3ms TTL=64") == 3
+    assert status_checker._parse_rtt_ms("Antwort von 10.0.0.1: Bytes=32 Zeit=5ms TTL=64") == 5
+
+
+def test_parse_rtt_comma_decimal_and_unparseable() -> None:
+    assert status_checker._parse_rtt_ms("icmp_seq=1 ttl=64 time=12,7 ms") == 13
+    assert status_checker._parse_rtt_ms("") is None
+    assert status_checker._parse_rtt_ms("ping: unknown host nope.local") is None
+
+
+async def test_ping_returns_parsed_rtt_and_pipes_stdout() -> None:
+    fake = _fake_proc(0, LINUX_PING_OUTPUT.encode())
+    with patch("asyncio.create_subprocess_exec", side_effect=fake):
+        ok, rtt_ms = await status_checker._ping("192.168.1.1")
+    assert (ok, rtt_ms) == (True, 0)
+    assert fake.kwargs["stdout"] is asyncio.subprocess.PIPE
+
+
+async def test_ping_offline_reports_no_rtt() -> None:
+    with patch("asyncio.create_subprocess_exec", side_effect=_fake_proc(1, b"")):
+        assert await status_checker._ping("192.168.1.99") == (False, None)
+
+
+async def test_ping_undecodable_output_keeps_online_without_rtt() -> None:
+    with patch("asyncio.create_subprocess_exec", side_effect=_fake_proc(0, b"\xff\xfe x")):
+        assert await status_checker._ping("192.168.1.1") == (True, None)
+
+
+async def test_check_node_reports_ping_rtt_not_walltime() -> None:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, 3))):
+        result = await status_checker.check_node("ping", None, "10.0.0.1")
+    assert result == {"status": "online", "response_time_ms": 3}
+
+
+async def test_check_node_keeps_a_zero_rtt() -> None:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, 0))):
+        result = await status_checker.check_node("ping", None, "10.0.0.1")
+    assert result["response_time_ms"] == 0
+
+
+async def test_check_node_falls_back_to_walltime_when_rtt_unparseable() -> None:
+    with patch.object(status_checker, "_ping", AsyncMock(return_value=(True, None))):
+        result = await status_checker.check_node("ping", None, "10.0.0.1")
+    assert isinstance(result["response_time_ms"], int)

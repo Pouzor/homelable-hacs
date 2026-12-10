@@ -12,6 +12,12 @@ describe('nodeTypes registry', () => {
     }
   })
 
+  it('gives the AI / LLM server type a label, an icon and a component', () => {
+    expect(NODE_TYPE_LABELS.ai_server).toBe('AI / LLM Server')
+    expect(NODE_TYPE_DEFAULT_ICONS.ai_server).toBeDefined()
+    expect(nodeTypes.ai_server).toBeDefined()
+  })
+
   it('gives the KVM type a label, an icon and a component', () => {
     expect(NODE_TYPE_LABELS.kvm).toBe('KVM Switch')
     expect(NODE_TYPE_DEFAULT_ICONS.kvm).toBeDefined()
