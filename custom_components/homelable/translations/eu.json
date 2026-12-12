@@ -1,0 +1,75 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Homelable",
+        "description": "Konfiguratu homelab sarearen aurkikuntza eta monitorizazioa.",
+        "data": {
+          "scan_ranges": "Sare-barrutiak (CIDR, komaz bereizita)",
+          "scan_auto_enabled": "Eskaneatu automatikoki programazio baten arabera",
+          "scan_interval": "Eskaneatze-tartea (segundoak, gutxienez 300)",
+          "status_interval": "Egoera egiaztatzeko tartea (segundoak)",
+          "zigbee_source": "Zigbee atebidea",
+          "zigbee_base_topic": "Zigbee2MQTT oinarrizko gaia(k), komaz bereizita",
+          "zwave_prefix": "Z-Wave JS UI MQTT aurrizkia",
+          "zwave_gateway": "Z-Wave JS UI atebidearen izena"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Homelable instantzia bakarra konfigura daiteke."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Homelable aukerak",
+        "data": {
+          "scan_ranges": "Sare-barrutiak (CIDR, komaz bereizita)",
+          "scan_auto_enabled": "Eskaneatu automatikoki programazio baten arabera",
+          "scan_interval": "Eskaneatze-tartea (segundoak, gutxienez 300)",
+          "status_interval": "Egoera egiaztatzeko tartea (segundoak)",
+          "zigbee_source": "Zigbee atebidea",
+          "zigbee_base_topic": "Zigbee2MQTT oinarrizko gaia(k), komaz bereizita",
+          "zwave_prefix": "Z-Wave JS UI MQTT aurrizkia",
+          "zwave_gateway": "Z-Wave JS UI atebidearen izena",
+          "mqtt_response_timeout": "MQTT atebidearen erantzunaren denbora-muga (segundoak)",
+          "service_check_enabled": "Gaitu zerbitzuz zerbitzuko egoera-egiaztapenak",
+          "service_check_interval": "Zerbitzuak egiaztatzeko tartea (segundoak)",
+          "proxmox_host": "Proxmox VE ostalaria edo IPa",
+          "proxmox_port": "Proxmox APIaren ataka",
+          "proxmox_token_id": "Proxmox APIaren tokenaren IDa (user@realm!name)",
+          "proxmox_token_secret": "Proxmox APIaren tokenaren sekretua (utzi hutsik dagoena mantentzeko)",
+          "proxmox_verify_tls": "Egiaztatu Proxmox TLS ziurtagiria",
+          "proxmox_sync_enabled": "Gaitu Proxmox sinkronizazio automatikoa",
+          "proxmox_sync_interval": "Proxmox sinkronizazio automatikoaren tartea (segundoak)",
+          "unifi_host": "UniFi kontrolagailuaren ostalaria edo IP helbidea (host:port onartzen da)",
+          "unifi_port": "UniFi kontrolagailuaren ataka (443: UniFi OS; 8443: norberak ostatatua)",
+          "unifi_site": "UniFi gunea",
+          "unifi_username": "UniFi administratzaile lokalaren erabiltzaile-izena",
+          "unifi_password": "UniFi pasahitza (utzi hutsik dagoena mantentzeko)",
+          "unifi_api_key": "UniFi API gakoa; saio-hasieraren ordez erabiltzen da (utzi hutsik dagoena mantentzeko)",
+          "unifi_verify_tls": "Egiaztatu UniFi TLS ziurtagiria",
+          "unifi_import_infrastructure": "UniFi: inportatu adoptatutako gailuak (atebideak, sareko kommutadoreak, APak)",
+          "unifi_import_known_clients": "UniFi: inportatu bezero ezagun guztiak",
+          "unifi_import_active_clients": "UniFi: inportatu konektatutako bezeroak",
+          "unifi_sync_enabled": "Gaitu UniFi sinkronizazio automatikoa",
+          "unifi_sync_interval": "UniFi sinkronizazio automatikoaren tartea (segundoak)",
+          "panel_admin_only": "Erakutsi Homelable panela administratzaileei soilik"
+        },
+        "data_description": {
+          "panel_admin_only": "Alboko barrako sarrera ezkutatzen die administratzaile ez diren erabiltzaileei. Homelable txartela erabiltzen duten aginte-panelek mihisea erakusten diete oraindik ere."
+        }
+      }
+    }
+  },
+  "selector": {
+    "zigbee_source": {
+      "options": {
+        "auto": "Hauteman automatikoki (ZHA instalatuta badago; bestela, Zigbee2MQTT)",
+        "zha": "ZHA",
+        "z2m": "Zigbee2MQTT"
+      }
+    }
+  }
+}
