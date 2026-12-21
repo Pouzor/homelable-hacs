@@ -75,6 +75,8 @@ _PORT_LIST: tuple[int, ...] = tuple(int(p) for p in _EXTRA_PORTS.split(","))
 # caps trade a slower scan for a machine that stays responsive.
 _PING_CONCURRENCY = 25
 _HOST_CONCURRENCY = 5
+# The ping sweep builds one coroutine per address, so a typo like /8 would exhaust memory.
+_MAX_RANGE_ADDRESSES = 65536  # a /16
 # Shared across every host in a phase, so the host x port product can no longer
 # multiply: this is the hard ceiling on open sockets for the whole scan.
 _SOCKET_CONCURRENCY = 100
@@ -799,16 +801,18 @@ async def run_scan(
             crashing won't abort the scan.
 
     Raises:
-        ValueError: if any range is not a valid CIDR.
+        ValueError: if any range is not a valid CIDR, or is larger than a /16.
     """
     exclude_ips = exclude_ips or set()
     deep_scan = deep_scan or DeepScanOptions()
     port_list = _build_port_list(deep_scan.http_ranges)
     for r in ranges:
         try:
-            ipaddress.ip_network(r, strict=False)
+            net = ipaddress.ip_network(r, strict=False)
         except ValueError as err:
             raise ValueError(f"Invalid CIDR range: {r!r}") from err
+        if net.num_addresses > _MAX_RANGE_ADDRESSES:
+            raise ValueError(f"CIDR range too large (max /16): {r!r}")
 
     # Warm the fingerprint signature cache off the event loop. _enrich() runs
     # synchronously inside the async scan loop, so the first (blocking) file

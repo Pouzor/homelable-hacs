@@ -28,6 +28,13 @@ async def test_run_scan_invalid_cidr_raises() -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_scan_rejects_oversized_range() -> None:
+    """A mistyped prefix (/8 instead of /24) must fail fast, not exhaust memory."""
+    with pytest.raises(ValueError, match="too large"):
+        await scanner.run_scan(["192.168.50.0/8"])
+
+
+@pytest.mark.asyncio
 async def test_run_scan_returns_enriched_devices() -> None:
     """Scan output carries services + suggested_type + discovery_source."""
 
