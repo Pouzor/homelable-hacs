@@ -1,0 +1,75 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Homelable",
+        "description": "إعداد اكتشاف شبكة المختبر المنزلي ومراقبتها.",
+        "data": {
+          "scan_ranges": "نطاقات الشبكة (CIDR، مفصولة بفواصل)",
+          "scan_auto_enabled": "المسح تلقائيًا وفق جدول",
+          "scan_interval": "الفاصل الزمني للمسح (بالثواني، الحد الأدنى 300)",
+          "status_interval": "الفاصل الزمني لفحص الحالة (بالثواني)",
+          "zigbee_source": "بوابة Zigbee",
+          "zigbee_base_topic": "موضوع (مواضيع) Zigbee2MQTT الأساسي، مفصولة بفواصل",
+          "zwave_prefix": "بادئة MQTT لـ Z-Wave JS UI",
+          "zwave_gateway": "اسم بوابة Z-Wave JS UI"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "يمكن إعداد نسخة واحدة فقط من Homelable."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "خيارات Homelable",
+        "data": {
+          "scan_ranges": "نطاقات الشبكة (CIDR، مفصولة بفواصل)",
+          "scan_auto_enabled": "المسح تلقائيًا وفق جدول",
+          "scan_interval": "الفاصل الزمني للمسح (بالثواني، الحد الأدنى 300)",
+          "status_interval": "الفاصل الزمني لفحص الحالة (بالثواني)",
+          "zigbee_source": "بوابة Zigbee",
+          "zigbee_base_topic": "موضوع (مواضيع) Zigbee2MQTT الأساسي، مفصولة بفواصل",
+          "zwave_prefix": "بادئة MQTT لـ Z-Wave JS UI",
+          "zwave_gateway": "اسم بوابة Z-Wave JS UI",
+          "mqtt_response_timeout": "مهلة استجابة بوابة MQTT (بالثواني)",
+          "service_check_enabled": "تفعيل فحص حالة كل خدمة",
+          "service_check_interval": "الفاصل الزمني لفحص الخدمات (بالثواني)",
+          "proxmox_host": "مضيف Proxmox VE أو عنوان IP",
+          "proxmox_port": "منفذ واجهة Proxmox البرمجية",
+          "proxmox_token_id": "معرّف رمز واجهة Proxmox البرمجية (user@realm!name)",
+          "proxmox_token_secret": "سرّ رمز واجهة Proxmox البرمجية (اتركه فارغًا للإبقاء عليه)",
+          "proxmox_verify_tls": "التحقق من شهادة TLS لـ Proxmox",
+          "proxmox_sync_enabled": "تفعيل المزامنة التلقائية مع Proxmox",
+          "proxmox_sync_interval": "الفاصل الزمني للمزامنة التلقائية مع Proxmox (بالثواني)",
+          "unifi_host": "مضيف وحدة تحكم UniFi أو عنوان IP (يُقبل host:port)",
+          "unifi_port": "منفذ وحدة تحكم UniFi (443 لـ UniFi OS، 8443 للاستضافة الذاتية)",
+          "unifi_site": "موقع UniFi",
+          "unifi_username": "اسم مستخدم مسؤول UniFi المحلي",
+          "unifi_password": "كلمة مرور UniFi (اتركها فارغة للإبقاء عليها)",
+          "unifi_api_key": "مفتاح واجهة UniFi البرمجية، يُستخدم بدلًا من تسجيل الدخول (اتركه فارغًا للإبقاء عليه)",
+          "unifi_verify_tls": "التحقق من شهادة TLS لـ UniFi",
+          "unifi_import_infrastructure": "UniFi: استيراد الأجهزة المعتمدة (البوابات والمحوّلات ونقاط الوصول)",
+          "unifi_import_known_clients": "UniFi: استيراد كل العملاء المعروفين",
+          "unifi_import_active_clients": "UniFi: استيراد العملاء المتصلين",
+          "unifi_sync_enabled": "تفعيل المزامنة التلقائية مع UniFi",
+          "unifi_sync_interval": "الفاصل الزمني للمزامنة التلقائية مع UniFi (بالثواني)",
+          "panel_admin_only": "إظهار لوحة Homelable للمسؤولين فقط"
+        },
+        "data_description": {
+          "panel_admin_only": "يخفي عنصر الشريط الجانبي عن المستخدمين غير المسؤولين. تظل لوحات المعلومات التي تستخدم بطاقة Homelable تعرض لهم اللوحة."
+        }
+      }
+    }
+  },
+  "selector": {
+    "zigbee_source": {
+      "options": {
+        "auto": "اكتشاف تلقائي (ZHA إن كان مثبّتًا، وإلا Zigbee2MQTT)",
+        "zha": "ZHA",
+        "z2m": "Zigbee2MQTT"
+      }
+    }
+  }
+}
