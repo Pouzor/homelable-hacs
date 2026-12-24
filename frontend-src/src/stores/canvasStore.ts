@@ -323,6 +323,10 @@ interface CanvasState {
    */
   applyDeviceFacts: (deviceId: string, facts: Partial<NodeData>) => void
   loadCanvas: (nodes: Node<NodeData>[], edges: Edge<EdgeData>[]) => void
+  /** In-place canvas replacement (e.g. Auto Layout) that keeps undo history and
+   *  marks the canvas unsaved. loadCanvas is for switching designs: it wipes
+   *  both and takes the nodes as the saved reference. */
+  applyLayout: (nodes: Node<NodeData>[], edges: Edge<EdgeData>[]) => void
   fitViewPending: boolean
   clearFitViewPending: () => void
   /** Last pan/zoom the user was looking at. React Flow unmounts whenever the
@@ -1147,6 +1151,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       factsBaseline: factsBaselines(nodes),
     })
   },
+
+  applyLayout: (nodes, edges) =>
+    set((state) => ({
+      // React Flow requires parents before children in the array.
+      nodes: orderParentsFirst(nodes),
+      edges,
+      past: [...state.past.slice(-49), { nodes: state.nodes, edges: state.edges }],
+      future: [],
+      hasUnsavedChanges: true,
+      selectedNodeId: null,
+      fitViewPending: true,
+    })),
 
   clearFitViewPending: () => set({ fitViewPending: false }),
 

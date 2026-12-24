@@ -13,6 +13,7 @@ const DocumentationView = lazy(() =>
 )
 import { applyDagreLayout } from '@/utils/layout'
 import { serializeNode, serializeEdge, migrateClusterHandles } from '@/utils/canvasSerializer'
+import { groupIntoZones, liftEdgesToTopLevel, type AutoLayoutMode } from '@/utils/zoneGrouping'
 import { generateUUID } from '@/utils/uuid'
 import { getCenteredPosition } from '@/utils/viewportCenter'
 import { isTypingTarget } from '@/utils/keyboard'
@@ -46,7 +47,7 @@ import { useCanvasStore } from '@/stores/canvasStore'
 import { useDesignStore } from '@/stores/designStore'
 import { useAuthStore } from '@/stores/authStore'
 import { selectInterfaceIsLight, useThemeStore } from '@/stores/themeStore'
-import { canvasApi, designsApi } from '@/api/client'
+import { canvasApi, designsApi, scanApi } from '@/api/client'
 import { hydrateCanvasPayload } from '@/utils/canvasPayload'
 import { decideCanvasLoad } from '@/utils/canvasLoadDecision'
 import { outgoingDesignDirty } from '@/utils/designSwitch'
@@ -59,7 +60,7 @@ const STANDALONE = import.meta.env.VITE_STANDALONE === 'true'
 const STANDALONE_STORAGE_KEY = 'homelable_canvas'
 
 export default function App() {
-  const { loadCanvas, markSaved, markUnsaved, selectedNodeId, selectedNodeIds, addNode, updateNode, deleteNode, onConnect, updateEdge, deleteEdge, setProxmoxContainerMode, setNodeZIndex, editingGroupRectId, setEditingGroupRectId, editingTextId, setEditingTextId, nodes, edges, snapshotHistory, undo, redo, copySelectedNodes, pasteNodes, addNodesToGroup, addNodesToContainer, addNodesToZone, importZoneSubnet, floorMap, setFloorMap } = useCanvasStore()
+  const { loadCanvas, applyLayout, markSaved, markUnsaved, selectedNodeId, selectedNodeIds, addNode, updateNode, deleteNode, onConnect, updateEdge, deleteEdge, setProxmoxContainerMode, setNodeZIndex, editingGroupRectId, setEditingGroupRectId, editingTextId, setEditingTextId, nodes, edges, snapshotHistory, undo, redo, copySelectedNodes, pasteNodes, addNodesToGroup, addNodesToContainer, addNodesToZone, importZoneSubnet, floorMap, setFloorMap } = useCanvasStore()
   const canvasRef = useRef<HTMLDivElement>(null)
   const { isAuthenticated } = useAuthStore()
   const { activeTheme, setTheme, customStyle, setCustomStyle } = useThemeStore()
@@ -593,11 +594,37 @@ export default function App() {
     setEditNodeId(null)
   }, [editNodeId, updateNode, deleteNode, setProxmoxContainerMode, nodes, edges, deleteEdge, onConnect, snapshotHistory])
 
-  const handleAutoLayout = useCallback(() => {
-    const laid = applyDagreLayout(nodes, edges)
-    loadCanvas(laid, edges)
-    toast.success('Canvas auto-arranged')
-  }, [nodes, edges, loadCanvas])
+  const handleAutoLayout = useCallback(async (mode: AutoLayoutMode) => {
+    if (mode === 'hierarchy') {
+      const laid = applyDagreLayout(nodes, edges)
+      // applyLayout keeps undo history so the user can revert an accidental
+      // Auto Layout; loadCanvas would wipe it and mark the canvas saved.
+      applyLayout(laid, edges)
+      toast.success('Canvas auto-arranged')
+      return
+    }
+    // Subnet zones follow the configured scan ranges, so a /23 LAN is one zone
+    // rather than two /24s. Unreachable config → plain /24 zones.
+    let ranges: string[] = []
+    if (mode === 'subnet') {
+      ranges = await scanApi.getConfig().then((res) => res.data.ranges ?? [], () => [])
+    }
+    const grouped = groupIntoZones(nodes, mode, undefined, ranges)
+    if (grouped.moved === 0) {
+      toast.info(mode === 'subnet' ? 'No free device with an IPv4 address to group' : 'No free device to group')
+      return
+    }
+    // Dagre sees top-level boxes only: the edges are lifted onto the zones for
+    // the layout pass, the canvas keeps the real ones. One applyLayout, so a
+    // single undo reverts the zones, the moves and the arrangement together.
+    const laid = applyDagreLayout(grouped.nodes, liftEdgesToTopLevel(grouped.nodes, edges))
+    applyLayout(laid, edges)
+    const zones = grouped.zonesCreated
+    toast.success(
+      `Grouped ${grouped.moved} device${grouped.moved > 1 ? 's' : ''}`
+      + (zones > 0 ? ` into ${zones} new zone${zones > 1 ? 's' : ''}` : ' into existing zones'),
+    )
+  }, [nodes, edges, applyLayout])
 
   const handleExportMd = useCallback(async () => {
     const md = generateMarkdownTable(nodes)

@@ -18,6 +18,10 @@ export const NODE_TYPE_GROUPS: { label: string; types: NodeType[] }[] = [
   { label: 'Generic',        types: ['generic', 'groupRect'] },
 ]
 
+/** Canvas annotations: they draw no device. Mirrors `FURNITURE_TYPES` in
+ *  `custom_components/homelable/inventory_sync.py`. */
+export const FURNITURE_TYPES: ReadonlySet<string> = new Set(['group', 'groupRect', 'text'])
+
 /** Same list without `groupRect` — an inventory row describes real hardware. */
 export const DEVICE_TYPE_GROUPS: { label: string; types: NodeType[] }[] = NODE_TYPE_GROUPS.map((g) =>
   g.types.includes('groupRect') ? { ...g, types: g.types.filter((t) => t !== 'groupRect') } : g
