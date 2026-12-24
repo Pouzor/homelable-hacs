@@ -1,0 +1,75 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Homelable",
+        "description": "Configura la detección y supervisión de la red del homelab.",
+        "data": {
+          "scan_ranges": "Rangos de red (CIDR, separados por comas)",
+          "scan_auto_enabled": "Escanear automáticamente de forma programada",
+          "scan_interval": "Intervalo de escaneo (segundos, mín. 300)",
+          "status_interval": "Intervalo de comprobación del estado (segundos)",
+          "zigbee_source": "Puerta de enlace Zigbee",
+          "zigbee_base_topic": "Tema(s) base de Zigbee2MQTT, separados por comas",
+          "zwave_prefix": "Prefijo MQTT de Z-Wave JS UI",
+          "zwave_gateway": "Nombre de la puerta de enlace de Z-Wave JS UI"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Solo se puede configurar una instancia de Homelable."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opciones de Homelable",
+        "data": {
+          "scan_ranges": "Rangos de red (CIDR, separados por comas)",
+          "scan_auto_enabled": "Escanear automáticamente de forma programada",
+          "scan_interval": "Intervalo de escaneo (segundos, mín. 300)",
+          "status_interval": "Intervalo de comprobación del estado (segundos)",
+          "zigbee_source": "Puerta de enlace Zigbee",
+          "zigbee_base_topic": "Tema(s) base de Zigbee2MQTT, separados por comas",
+          "zwave_prefix": "Prefijo MQTT de Z-Wave JS UI",
+          "zwave_gateway": "Nombre de la puerta de enlace de Z-Wave JS UI",
+          "mqtt_response_timeout": "Tiempo de espera de respuesta de la puerta de enlace MQTT (segundos)",
+          "service_check_enabled": "Activar comprobaciones de estado por servicio",
+          "service_check_interval": "Intervalo de comprobación de servicios (segundos)",
+          "proxmox_host": "Host o IP de Proxmox VE",
+          "proxmox_port": "Puerto de la API de Proxmox",
+          "proxmox_token_id": "ID del token de la API de Proxmox (user@realm!name)",
+          "proxmox_token_secret": "Secreto del token de la API de Proxmox (déjalo en blanco para conservarlo)",
+          "proxmox_verify_tls": "Verificar el certificado TLS de Proxmox",
+          "proxmox_sync_enabled": "Activar la sincronización automática de Proxmox",
+          "proxmox_sync_interval": "Intervalo de sincronización automática de Proxmox (segundos)",
+          "unifi_host": "Host o IP del controlador UniFi (se admite host:port)",
+          "unifi_port": "Puerto del controlador UniFi (443: UniFi OS; 8443: autoalojado)",
+          "unifi_site": "Sitio de UniFi",
+          "unifi_username": "Nombre de usuario del administrador local de UniFi",
+          "unifi_password": "Contraseña de UniFi (déjala en blanco para conservarla)",
+          "unifi_api_key": "Clave de API de UniFi; se usa en lugar de iniciar sesión (déjala en blanco para conservarla)",
+          "unifi_verify_tls": "Verificar el certificado TLS de UniFi",
+          "unifi_import_infrastructure": "UniFi: importar equipos adoptados (puertas de enlace, switches, AP)",
+          "unifi_import_known_clients": "UniFi: importar todos los clientes conocidos",
+          "unifi_import_active_clients": "UniFi: importar clientes conectados",
+          "unifi_sync_enabled": "Activar la sincronización automática de UniFi",
+          "unifi_sync_interval": "Intervalo de sincronización automática de UniFi (segundos)",
+          "panel_admin_only": "Mostrar el panel de Homelable solo a administradores"
+        },
+        "data_description": {
+          "panel_admin_only": "Oculta la entrada de la barra lateral a los usuarios que no son administradores. Los paneles de control que usan la tarjeta de Homelable les siguen mostrando el lienzo."
+        }
+      }
+    }
+  },
+  "selector": {
+    "zigbee_source": {
+      "options": {
+        "auto": "Detección automática (ZHA si está instalado; si no, Zigbee2MQTT)",
+        "zha": "ZHA",
+        "z2m": "Zigbee2MQTT"
+      }
+    }
+  }
+}
