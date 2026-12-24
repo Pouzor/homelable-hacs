@@ -354,15 +354,19 @@ export function NodeModal({ open, onClose, onSubmit, initial, title = 'Add Node'
                   </Select>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label className="text-xs text-muted-foreground">Check Target</Label>
-                  <Input
-                    value={form.check_target ?? ''}
-                    onChange={(e) => set('check_target', e.target.value)}
-                    placeholder={CHECK_TARGET_PLACEHOLDERS[(form.check_method ?? 'ping') as CheckMethod]}
-                    className={`bg-secondary border-border font-mono text-sm h-8 ${modalStyles['modal-radius']}`}
-                  />
-                </div>
+                {/* Hidden when nothing is checked (method none). The value is
+                    kept, so switching the method back restores it. */}
+                {form.check_method !== 'none' && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs text-muted-foreground">Check Target</Label>
+                    <Input
+                      value={form.check_target ?? ''}
+                      onChange={(e) => set('check_target', e.target.value)}
+                      placeholder={CHECK_TARGET_PLACEHOLDERS[(form.check_method ?? 'ping') as CheckMethod]}
+                      className={`bg-secondary border-border font-mono text-sm h-8 ${modalStyles['modal-radius']}`}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
