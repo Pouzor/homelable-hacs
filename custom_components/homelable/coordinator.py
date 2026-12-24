@@ -144,7 +144,8 @@ _DUPLICATED_FIELDS = (
     "os", "suggested_type", "type", "model", "vendor", "friendly_name",
     "device_subtype", "notes", "cpu_count", "cpu_model", "ram_gb", "disk_gb",
     "show_hardware", "check_method", "properties", "rack_faceplate_id",
-    "rack_u_height", "rack_col_span", "rack_color",
+    "rack_u_height", "rack_col_span", "rack_color", "rack_text_color",
+    "rack_bay_color",
 )
 _IDENTITY_PROPERTIES = frozenset({"MAC", "IEEE", "VMID"})
 
@@ -1207,6 +1208,8 @@ class HomelableCoordinator(DataUpdateCoordinator):
                     "rack_u_height": device.get("rack_u_height"),
                     "rack_col_span": device.get("rack_col_span"),
                     "rack_color": device.get("rack_color"),
+                    "rack_text_color": device.get("rack_text_color"),
+                    "rack_bay_color": device.get("rack_bay_color"),
                     "rack_ports": [
                         p
                         for p in (device.get("rack_ports") or [])
