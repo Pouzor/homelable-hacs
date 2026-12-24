@@ -12,7 +12,7 @@ import {
 } from '@xyflow/react'
 import type { NodeData, EdgeData, NodeType, EdgeType, NodeTypeStyle, EdgeTypeStyle, CustomStyleDef, ServiceStatus, FloorMapConfig } from '@/types'
 import { generateUUID } from '@/utils/uuid'
-import { normalizeHandle, removedHandleIds, handleCountField, sideDefault, handleId, SIDES } from '@/utils/handleUtils'
+import { normalizeHandle, removedHandleIds, handleCountField, sideDefault, handleId, prunePortLabels, SIDES } from '@/utils/handleUtils'
 import { applyOpacity } from '@/utils/colorUtils'
 import { isValidCidr, isZoneSubnetCandidate } from '@/utils/subnet'
 import {
@@ -526,6 +526,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         // A stored height is kept on every edit (homelable #661): it acts as a
         // minimum, and BaseNode grows it through growNodeHeight when new
         // content no longer fits. Clearing it here threw away a manual resize.
+        // A shrink takes its connection points' labels with it, so a later
+        // grow does not resurrect a stale one on the new point.
+        if (updated.data.port_labels) {
+          updated.data = { ...updated.data, port_labels: prunePortLabels(updated.data) }
+        }
         if ('parent_id' in data) {
           const newParentId = data.parent_id ?? undefined
           if (!newParentId && n.parentId) {

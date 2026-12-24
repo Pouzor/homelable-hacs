@@ -251,4 +251,13 @@ describe('exportCanvasToYaml', () => {
     expect(bare).not.toHaveProperty('nodeStyle')
     expect(geometryOnly).not.toHaveProperty('nodeStyle')
   })
+
+  it('exports portLabels only when a point carries one', () => {
+    const labelled = (yaml.load(exportCanvasToYaml([makeNode({
+      label: 'Sw', type: 'switch', show_port_numbers: true, port_labels: { top: '8', 'bottom-9': 'gone' },
+    })], [])) as Record<string, unknown>[])[0]
+    expect(labelled.portLabels).toEqual({ top: '8' })
+    const plain = (yaml.load(exportCanvasToYaml([makeNode({ label: 'Plain', type: 'switch' })], [])) as Record<string, unknown>[])[0]
+    expect(plain).not.toHaveProperty('portLabels')
+  })
 })

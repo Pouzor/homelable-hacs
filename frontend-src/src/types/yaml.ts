@@ -34,6 +34,12 @@ export interface YamlNode {
   bottomHandles?: number
   leftHandles?: number
   rightHandles?: number
+  // Whether port-number labels are shown next to connection points. Only written
+  // when enabled so the toggle round-trips through export/import.
+  showPortNumbers?: boolean
+  // The device's own numbering per connection point, keyed by handle ID — only
+  // written when at least one point carries a label.
+  portLabels?: Record<string, string>
   // The node's key/value properties (homelable #610). `icon` is omitted when
   // unset and `visible` when true, so the common case stays a two-line entry.
   properties?: YamlNodeProperty[]
