@@ -66,6 +66,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_racks_save)
     websocket_api.async_register_command(hass, ws_racks_inventory)
     websocket_api.async_register_command(hass, ws_scan_add_pending)
+    websocket_api.async_register_command(hass, ws_scan_duplicate)
     websocket_api.async_register_command(hass, ws_scan_update_pending)
     async_register_document_commands(hass)
 
@@ -1298,6 +1299,29 @@ async def ws_scan_add_pending(
         discovery_source=msg["discovery_source"],
         fields=_device_fields(msg),
     )
+    connection.send_result(msg["id"], device)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "homelable/scan/duplicate",
+        vol.Required("device_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_scan_duplicate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Copy an inventory row: specs and front panel, never its addresses."""
+    coord = _coordinator(hass)
+    if coord is None:
+        _send_not_setup(connection, msg["id"])
+        return
+    device = await coord.duplicate_pending(msg["device_id"])
+    if device is None:
+        connection.send_error(msg["id"], "not_found", "Device not found")
+        return
     connection.send_result(msg["id"], device)
 
 

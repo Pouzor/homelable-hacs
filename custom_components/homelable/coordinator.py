@@ -137,6 +137,18 @@ _EDITABLE_FIELDS = frozenset(
 )
 
 
+# What a duplicated row inherits: the facts two identical units share. Addresses,
+# the check target, services and the hostname describe one physical box, so they
+# stay behind: copied, they would make every import fold the twin into its source.
+_DUPLICATED_FIELDS = (
+    "os", "suggested_type", "type", "model", "vendor", "friendly_name",
+    "device_subtype", "notes", "cpu_count", "cpu_model", "ram_gb", "disk_gb",
+    "show_hardware", "check_method", "properties", "rack_faceplate_id",
+    "rack_u_height", "rack_col_span", "rack_color",
+)
+_IDENTITY_PROPERTIES = frozenset({"MAC", "IEEE", "VMID"})
+
+
 def _editable_fields(fields: dict[str, Any]) -> dict[str, Any]:
     """The subset of ``fields`` a client may write onto an inventory row."""
     return {k: v for k, v in fields.items() if k in _EDITABLE_FIELDS}
@@ -1284,6 +1296,60 @@ class HomelableCoordinator(DataUpdateCoordinator):
         store["devices"].append(device)
         await self._save_pending()
         return device
+
+    async def duplicate_pending(self, device_id: str) -> dict[str, Any] | None:
+        """Copy an inventory row into a new, hand-made one — the second unit of
+        a redundant pair, with the same specs and front panel but no identity
+        yet. None when there is no such row."""
+        await self._ensure_loaded()
+        store = await self._get_pending()
+        source = next((d for d in store["devices"] if d.get("id") == device_id), None)
+        if source is None:
+            return None
+        name = next(
+            (
+                source[key]
+                for key in ("label", "friendly_name", "hostname", "ip", "ieee_address")
+                if source.get(key)
+            ),
+            None,
+        )
+        origin = racks.RACK_SOURCE if racks.is_rack_only(source) else "manual"
+        device = {
+            **{
+                field: copy.deepcopy(source[field])
+                for field in _DUPLICATED_FIELDS
+                if source.get(field) is not None
+            },
+            "id": f"pd-{uuid.uuid4().hex[:8]}",
+            "ip": None,
+            "mac": None,
+            "hostname": None,
+            "label": f"{name} (copy)" if name else "Device (copy)",
+            "open_ports": [],
+            "services": [],
+            "status": "pending",
+            "discovery_source": origin,
+            "discovery_sources": [origin],
+            "discovered_at": _utc_now_iso(),
+        }
+        # The importers also write an identity as a property row.
+        device["properties"] = [
+            p
+            for p in device.get("properties") or []
+            if isinstance(p, dict) and p.get("key") not in _IDENTITY_PROPERTIES
+        ]
+        if source.get("rack_ports") is not None:
+            # Fresh port ids: a cable names a port by id, so the twin's ports
+            # must never be mistaken for the source's.
+            device["rack_ports"] = [
+                {**port, "id": str(uuid.uuid4())}
+                for port in source["rack_ports"]
+                if isinstance(port, dict)
+            ]
+        store["devices"].append(device)
+        await self._save_pending()
+        return (await self._wire_rows([device]))[0]
 
     async def update_pending(
         self, device_id: str, fields: dict[str, Any]

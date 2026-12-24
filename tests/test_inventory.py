@@ -5,6 +5,7 @@ only draws it (``device_id``). Migration hardening from #352 / #354.
 """
 from __future__ import annotations
 
+import copy
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -550,6 +551,76 @@ async def test_ws_ignore_refuses_a_drawn_device(hass, hass_ws_client, setup_ws) 
     await client.send_json({"id": 1, "type": "homelable/scan/ignore", "device_id": "pd-1"})
     assert (await client.receive_json())["error"]["code"] == "in_use"
     assert len((await setup_ws._get_pending())["devices"]) == 1
+
+
+_SWITCH = {
+    "id": "pd-1", "ip": "10.0.0.20", "mac": "aa:bb:cc:44:55:66", "hostname": "sw-core-1",
+    "ieee_address": "0xABCD", "os": "RouterOS", "type": "switch", "label": "Core switch",
+    "model": "CRS326", "ram_gb": 0.5, "show_hardware": True,
+    "check_method": "ping", "check_target": "10.0.0.20",
+    "services": [{"port": 22, "protocol": "tcp", "service_name": "ssh"}],
+    "properties": [{"key": "PoE", "value": "370W", "icon": None, "visible": True}],
+    "rack_faceplate_id": "switch-24", "rack_u_height": 1,
+    "rack_ports": [{"id": "p1", "label": "eth1", "type": "rj45", "x": 0.1, "y": 0.5}],
+}
+
+
+async def test_duplicate_copies_the_specs_and_leaves_the_identity(coord) -> None:  # noqa: ANN001
+    await _add_rows(coord, dict(_SWITCH))
+    twin = await coord.duplicate_pending("pd-1")
+
+    assert twin["id"] != "pd-1"
+    assert twin["label"] == "Core switch (copy)"
+    for field in ("type", "model", "os", "ram_gb", "show_hardware", "check_method",
+                  "properties", "rack_faceplate_id", "rack_u_height"):
+        assert twin[field] == _SWITCH[field], field
+    for field in ("ip", "mac", "hostname", "ieee_address", "check_target"):
+        assert not twin.get(field), field
+    assert twin["services"] == []
+    assert twin["status"] == "pending"
+    assert twin["discovery_sources"] == ["manual"]
+
+
+async def test_duplicate_gives_the_twin_its_own_ports_and_lists(coord) -> None:  # noqa: ANN001
+    """A cable names a port by id: the twin's must not answer to the source's."""
+    await _add_rows(coord, copy.deepcopy(_SWITCH))
+    twin = await coord.duplicate_pending("pd-1")
+    rows = {d["id"]: d for d in (await coord._get_pending())["devices"]}
+    source, stored = rows["pd-1"], rows[twin["id"]]
+    assert stored["rack_ports"][0]["label"] == "eth1"
+    assert stored["rack_ports"][0]["id"] != "p1"
+    assert source["rack_ports"][0]["id"] == "p1"
+    stored["properties"][0]["value"] = "changed"
+    assert source["properties"][0]["value"] == "370W"
+
+
+async def test_duplicate_drops_the_properties_that_name_the_unit(coord) -> None:  # noqa: ANN001
+    row = copy.deepcopy(_SWITCH)
+    row["properties"] += [{"key": key, "value": "x", "visible": False} for key in ("MAC", "IEEE", "VMID")]
+    await _add_rows(coord, row)
+    twin = await coord.duplicate_pending("pd-1")
+    assert [p["key"] for p in twin["properties"]] == ["PoE"]
+
+
+async def test_duplicate_of_rack_gear_stays_rack_gear(coord) -> None:  # noqa: ANN001
+    await _add_rows(coord, {"id": "pd-1", "hostname": "pdu", "discovery_source": "rack",
+                            "discovery_sources": ["rack"]})
+    twin = await coord.duplicate_pending("pd-1")
+    assert twin["label"] == "pdu (copy)"
+    assert twin["discovery_sources"] == ["rack"]
+
+
+async def test_ws_duplicate(hass, hass_ws_client, setup_ws) -> None:  # noqa: ANN001
+    await _add_rows(setup_ws, copy.deepcopy(_SWITCH))
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "homelable/scan/duplicate", "device_id": "pd-1"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"]["label"] == "Core switch (copy)"
+
+    await client.send_json({"id": 2, "type": "homelable/scan/duplicate", "device_id": "nope"})
+    msg = await client.receive_json()
+    assert msg["error"]["code"] == "not_found"
 
 
 async def test_ws_add_pending_carries_curated_fields(hass, hass_ws_client, setup_ws) -> None:  # noqa: ANN001

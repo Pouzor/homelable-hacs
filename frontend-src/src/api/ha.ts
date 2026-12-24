@@ -312,6 +312,12 @@ export const scanApi = {
     })
     return toAxiosLike(result)
   },
+  /** Copy an inventory row into a new pending one: specs, properties and front
+   *  panel carried, addresses and services left behind. */
+  duplicatePending: async (id: string) => {
+    const result = await wsCall<PendingDevice>('homelable/scan/duplicate', { device_id: id })
+    return toAxiosLike(result)
+  },
   restore: async (id: string) => {
     const result = await wsCall<{ ok: boolean }>('homelable/scan/restore', {
       device_id: id,
