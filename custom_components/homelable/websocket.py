@@ -27,6 +27,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_designs_create)
     websocket_api.async_register_command(hass, ws_designs_copy)
     websocket_api.async_register_command(hass, ws_designs_update)
+    websocket_api.async_register_command(hass, ws_designs_reorder)
     websocket_api.async_register_command(hass, ws_designs_delete)
     websocket_api.async_register_command(hass, ws_media_delete)
     websocket_api.async_register_command(hass, ws_scan_start)
@@ -215,6 +216,30 @@ async def ws_designs_update(
         connection.send_error(msg["id"], "not_found", "Design not found")
         return
     connection.send_result(msg["id"], design)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "homelable/designs/reorder",
+        vol.Required("ids"): [str],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_designs_reorder(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set the canvas list order."""
+    coord = _coordinator(hass)
+    if coord is None:
+        _send_not_setup(connection, msg["id"])
+        return
+    if not await coord.reorder_designs(msg["ids"]):
+        connection.send_error(
+            msg["id"], "invalid_order", "Order must list every design exactly once"
+        )
+        return
+    connection.send_result(msg["id"], {"ok": True})
 
 
 @websocket_api.websocket_command(

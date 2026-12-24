@@ -89,6 +89,11 @@ export const designsApi = {
     })
     return toAxiosLike(result)
   },
+  /** Set the canvas list order; `ids` must name every design once. */
+  reorder: async (ids: string[]) => {
+    const result = await wsCall<{ ok: boolean }>('homelable/designs/reorder', { ids })
+    return toAxiosLike(result)
+  },
 }
 
 // ─── Racks (rack canvas designs) ─────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import { Plus, Save, ScanLine, ChevronLeft, ChevronRight, LayoutDashboard, Clock, EyeOff, Square, Eye, Download, Type, PlusCircle, Pencil, Trash2, Map, Rows3, BookOpen } from 'lucide-react'
+import { Plus, Save, ScanLine, ChevronLeft, ChevronRight, LayoutDashboard, Clock, EyeOff, Square, Eye, Download, Type, PlusCircle, Pencil, Trash2, ChevronUp, ChevronDown, Map, Rows3, BookOpen } from 'lucide-react'
 import { Logo } from '@/components/ui/Logo'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useCanvasStore } from '@/stores/canvasStore'
@@ -150,7 +150,7 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
     })
     markUnsaved()
   }, [addNode, onConnect, snapshotHistory, markUnsaved])
-  const { designs, activeDesignId, setActiveDesign, addDesign, updateDesign, removeDesign } = useDesignStore()
+  const { designs, activeDesignId, setActiveDesign, addDesign, updateDesign, removeDesign, reorderDesigns } = useDesignStore()
   const [designSwitcherOpen, setDesignSwitcherOpen] = useState(false)
   const [designModal, setDesignModal] = useState<{ mode: 'create' | 'edit'; design?: Design } | null>(null)
   // Bumped on every open so the modal remounts and re-seeds its local state from
@@ -188,6 +188,22 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
       toast.error(designModal.mode === 'create' ? 'Failed to create canvas' : 'Failed to update canvas')
     }
   }, [designModal, addDesign, updateDesign, setFloorMap])
+
+  // Swap a canvas with its neighbour. Applied at once, rolled back if the save fails.
+  const handleDesignMove = useCallback(async (index: number, offset: -1 | 1) => {
+    const target = index + offset
+    if (target < 0 || target >= designs.length) return
+    const previous = designs.map((d) => d.id)
+    const ids = [...previous]
+    ;[ids[index], ids[target]] = [ids[target], ids[index]]
+    reorderDesigns(ids)
+    try {
+      await designsApi.reorder(ids)
+    } catch {
+      reorderDesigns(previous)
+      toast.error('Failed to reorder canvases')
+    }
+  }, [designs, reorderDesigns])
 
   const handleUploadImage = useCallback(async (file: File): Promise<string> => {
     try {
@@ -273,13 +289,13 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
               {/* Overlay to close */}
               <div className="fixed inset-0 z-40" onClick={() => setDesignSwitcherOpen(false)} />
               <div className="absolute left-2 right-2 top-full mt-1 z-50 bg-secondary border border-border rounded-md shadow-xl overflow-hidden">
-                {designs.map((d) => {
+                {designs.map((d, index) => {
                   const Icon = resolveDesignIcon(d.icon)
                   const isActive = d.id === activeDesignId
                   return (
                     <div
                       key={d.id}
-                      className={`group flex items-center transition-colors ${
+                      className={`group relative flex items-center transition-colors ${
                         isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-border'
                       }`}
                     >
@@ -290,23 +306,47 @@ export function Sidebar({ onAddNode, onAddGroupRect, onAddText, onScan, onSave, 
                         <Icon size={14} className="shrink-0" />
                         <span className="truncate">{d.name}</span>
                       </button>
-                      <button
-                        aria-label={`Edit ${d.name}`}
-                        title="Edit canvas"
-                        onClick={() => { openDesignModal({ mode: 'edit', design: d }); setDesignSwitcherOpen(false) }}
-                        className="shrink-0 p-1.5 text-muted-foreground hover:text-foreground cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity"
+                      {/* Overlaid, not in the flow: hidden actions must not eat the name's width. */}
+                      <div
+                        data-testid="design-row-actions"
+                        className="absolute inset-y-0 right-0 flex items-center bg-border pl-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity"
                       >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        aria-label={`Delete ${d.name}`}
-                        title="Delete canvas"
-                        disabled={designs.length <= 1}
-                        onClick={() => handleDesignDelete(d)}
-                        className="shrink-0 p-1.5 pr-2 text-muted-foreground hover:text-destructive cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-0"
-                      >
-                        <Trash2 size={12} />
-                      </button>
+                        <button
+                          aria-label={`Move ${d.name} up`}
+                          title="Move up"
+                          disabled={index === 0}
+                          onClick={() => handleDesignMove(index, -1)}
+                          className="shrink-0 p-1 text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-0 disabled:cursor-default"
+                        >
+                          <ChevronUp size={12} />
+                        </button>
+                        <button
+                          aria-label={`Move ${d.name} down`}
+                          title="Move down"
+                          disabled={index === designs.length - 1}
+                          onClick={() => handleDesignMove(index, 1)}
+                          className="shrink-0 p-1 text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-0 disabled:cursor-default"
+                        >
+                          <ChevronDown size={12} />
+                        </button>
+                        <button
+                          aria-label={`Edit ${d.name}`}
+                          title="Edit canvas"
+                          onClick={() => { openDesignModal({ mode: 'edit', design: d }); setDesignSwitcherOpen(false) }}
+                          className="shrink-0 p-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          aria-label={`Delete ${d.name}`}
+                          title="Delete canvas"
+                          disabled={designs.length <= 1}
+                          onClick={() => handleDesignDelete(d)}
+                          className="shrink-0 p-1.5 pr-2 text-muted-foreground hover:text-destructive cursor-pointer disabled:opacity-0"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
                   )
                 })}

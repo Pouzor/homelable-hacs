@@ -866,7 +866,10 @@ class HomelableCoordinator(DataUpdateCoordinator):
         assert self._designs is not None
         if design_id and any(d["id"] == design_id for d in self._designs):
             return design_id
-        return self._designs[0]["id"] if self._designs else None
+        # The oldest design, not the first listed: reordering the list must not
+        # change where a request that names no canvas lands.
+        oldest = min(self._designs, key=lambda d: d.get("created_at") or "", default=None)
+        return oldest["id"] if oldest else None
 
     # Node.type values that are canvas annotations rather than real devices.
     # Kept in sync with the frontend (Sidebar counts, canvasSerializer types).
@@ -985,6 +988,21 @@ class HomelableCoordinator(DataUpdateCoordinator):
         await self._save_designs()
         await self._save_canvases()
         return design
+
+    async def reorder_designs(self, ids: list[str]) -> bool:
+        """Set the canvas list order. ``ids`` must name every design exactly once.
+
+        The Store keeps the designs as an ordered list, so the list itself is
+        the order: no position field, nothing to migrate.
+        """
+        await self._ensure_loaded()
+        assert self._designs is not None
+        by_id = {d["id"]: d for d in self._designs}
+        if len(ids) != len(by_id) or set(ids) != set(by_id):
+            return False
+        self._designs = [by_id[design_id] for design_id in ids]
+        await self._save_designs()
+        return True
 
     async def update_design(
         self,
