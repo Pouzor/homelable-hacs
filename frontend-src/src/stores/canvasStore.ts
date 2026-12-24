@@ -405,7 +405,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         selected: false,
         parentId: undefined,
         extent: undefined,
-        data: { ...n.data, parent_id: undefined },
+        // A paste is a new device, not a second view of the copied one: kept,
+        // the inventory link made every copy share one row, so the last rename
+        // overwrote them all. One with an ip or mac still re-joins its row on
+        // save, by identity.
+        data: { ...n.data, parent_id: undefined, device_id: undefined },
       }))
       return {
         nodes: [...state.nodes, ...newNodes],

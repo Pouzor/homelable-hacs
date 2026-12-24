@@ -135,6 +135,155 @@ async def test_fetch_proxmox_inventory_maps_hosts_and_guests(hass: HomeAssistant
     }
 
 
+def test_extract_lxc_live_net_prefers_net0_mac() -> None:
+    payload = [
+        {"name": "lo", "hwaddr": "00:00:00:00:00:00", "inet": "127.0.0.1/8"},
+        {"name": "docker0", "hwaddr": "02:42:AA:BB:CC:DD", "inet": "172.17.0.1/16"},
+        {"name": "eth0", "hwaddr": "BC:24:11:A1:7C:4F", "inet": "192.168.0.192/24"},
+    ]
+    # net0 MAC known → that interface wins over an earlier Docker bridge.
+    assert proxmox._extract_lxc_live_net(payload, "bc:24:11:a1:7c:4f") == (
+        "192.168.0.192",
+        "bc:24:11:a1:7c:4f",
+    )
+    # No MAC known (net0 without hwaddr) → docker0 is skipped, eth0 wins.
+    assert proxmox._extract_lxc_live_net(payload) == ("192.168.0.192", "bc:24:11:a1:7c:4f")
+
+
+def test_extract_lxc_live_net_fallback_skips_bridges_and_link_local() -> None:
+    """With no net0 MAC, a Docker / k8s / VPN interface listed
+    first must not become the container's IP (172.17.0.1 repeats across guests)."""
+    payload = [
+        {"name": "lo", "inet": "127.0.0.1/8"},
+        {"name": "docker0", "hwaddr": "02:42:00:00:00:01", "inet": "172.17.0.1/16"},
+        {"name": "br-1a2b3c", "hwaddr": "02:42:00:00:00:02", "inet": "172.18.0.1/16"},
+        {"name": "veth9f1", "hwaddr": "02:42:00:00:00:03", "inet": "172.19.0.1/16"},
+        {"name": "cni0", "hwaddr": "02:42:00:00:00:04", "inet": "10.42.0.1/24"},
+        {"name": "tailscale0", "inet": "100.64.0.5/32"},
+        {"name": "eth9", "hwaddr": "bc:24:11:00:00:09", "inet": "169.254.10.1/16"},
+        {"name": "eth0", "hwaddr": "bc:24:11:00:00:01", "inet": "172.20.5.10/24"},
+    ]
+    # A real LAN in 172.16.0.0/12 is still accepted — only the interface name
+    # marks a bridge, never the address range.
+    assert proxmox._extract_lxc_live_net(payload) == ("172.20.5.10", "bc:24:11:00:00:01")
+    # Only bridges → nothing rather than a shared bridge address.
+    assert proxmox._extract_lxc_live_net(payload[:6]) == (None, None)
+
+
+def test_extract_lxc_live_net_reporter_example_net0_without_hwaddr() -> None:
+    """#644: net0 has no hwaddr, ip=dhcp on both NICs — eth0 IP and MAC come live."""
+    payload = [
+        {"name": "lo", "hwaddr": "00:00:00:00:00:00", "inet": "127.0.0.1/8", "inet6": "::1/128"},
+        {"name": "eth0", "hwaddr": "bc:24:11:a1:7c:4f", "inet": "192.168.0.192/24"},
+        {"name": "eth1", "hwaddr": "bc:24:11:fb:5e:98", "inet": "192.168.101.5/24"},
+    ]
+    assert proxmox._extract_lxc_live_net(payload) == ("192.168.0.192", "bc:24:11:a1:7c:4f")
+
+
+def test_extract_lxc_live_net_handles_junk() -> None:
+    assert proxmox._extract_lxc_live_net(None) == (None, None)
+    assert proxmox._extract_lxc_live_net({"data": []}) == (None, None)
+    assert proxmox._extract_lxc_live_net([]) == (None, None)
+    # No inet / IPv6 only / loopback only / garbage → nothing.
+    assert proxmox._extract_lxc_live_net(
+        [
+            "nope",
+            {"name": "eth0", "hwaddr": "bc:24:11:00:00:01"},
+            {"name": "eth1", "inet6": "fe80::1/64"},
+            {"name": "lo", "inet": "127.0.0.1/8"},
+            {"name": "eth2", "inet": "not-an-ip"},
+        ]
+    ) == (None, None)
+    # Matching MAC listed with no IPv4 yet → no IP (caller keeps the static
+    # one), never another interface's address.
+    assert proxmox._extract_lxc_live_net(
+        [
+            {"name": "docker0", "hwaddr": "02:42:00:00:00:01", "inet": "172.17.0.1/16"},
+            {"name": "eth0", "hwaddr": "bc:24:11:00:00:01"},
+            {"name": "eth1", "hwaddr": "bc:24:11:00:00:02", "inet": "10.0.0.9/24"},
+        ],
+        "bc:24:11:00:00:01",
+    ) == (None, "bc:24:11:00:00:01")
+    # net0 MAC not listed at all → the no-MAC fallback applies.
+    assert proxmox._extract_lxc_live_net(
+        [{"name": "eth1", "hwaddr": "bc:24:11:00:00:02", "inet": "10.0.0.9/24"}],
+        "bc:24:11:00:00:01",
+    ) == ("10.0.0.9", "bc:24:11:00:00:02")
+
+
+async def _fetch_lxc(hass: HomeAssistant, status: str, net0: str, interfaces):  # noqa: ANN001
+    """Import one LXC; ``interfaces`` is the live reply, or an exception to raise."""
+    calls: list[str] = []
+
+    def reply(url: str):
+        calls.append(url)
+        if url.endswith("/nodes/pve1/qemu"):
+            return []
+        if url.endswith("/nodes/pve1/lxc"):
+            return [{"vmid": 200, "name": "ct", "status": status}]
+        if url.endswith("/lxc/200/config"):
+            return {"net0": net0}
+        if url.endswith("/lxc/200/interfaces"):
+            if isinstance(interfaces, Exception):
+                raise interfaces
+            return interfaces
+        return _proxmox_json(url)
+
+    with patch(
+        "custom_components.homelable.proxmox._get_json",
+        AsyncMock(side_effect=lambda _s, url, _h, _v: reply(url)),
+    ), patch("custom_components.homelable.proxmox.async_get_clientsession", MagicMock()):
+        nodes, _ = await proxmox.fetch_proxmox_inventory(
+            hass, "pve.lan", 8006, "u@pam!t", "secret", verify_tls=False
+        )
+    ct = next(n for n in nodes if n["type"] == "lxc")
+    return ct["ip"], ct["mac"], calls
+
+
+_STATIC_NET0 = "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:11:22:33,ip=10.0.0.6/24"
+
+
+async def test_running_dhcp_lxc_gets_its_live_ip(hass: HomeAssistant) -> None:
+    ip, mac, _ = await _fetch_lxc(
+        hass, "running", "name=eth0,bridge=vmbr0,ip=dhcp",
+        [{"name": "eth0", "hwaddr": "bc:24:11:a1:7c:4f", "inet": "192.168.0.192/24"}],
+    )
+    assert (ip, mac) == ("192.168.0.192", "bc:24:11:a1:7c:4f")
+
+
+async def test_lxc_live_ip_overrides_a_stale_static_one(hass: HomeAssistant) -> None:
+    ip, mac, _ = await _fetch_lxc(
+        hass, "running", _STATIC_NET0,
+        [{"name": "eth0", "hwaddr": "bc:24:11:11:22:33", "inet": "10.0.0.60/24"}],
+    )
+    assert (ip, mac) == ("10.0.0.60", "bc:24:11:11:22:33")
+
+
+async def test_lxc_with_its_link_down_keeps_the_static_ip(hass: HomeAssistant) -> None:
+    """Never a Docker bridge address in place of an interface still coming up."""
+    ip, _, _ = await _fetch_lxc(
+        hass, "running", _STATIC_NET0,
+        [
+            {"name": "docker0", "hwaddr": "02:42:00:00:00:01", "inet": "172.17.0.1/16"},
+            {"name": "eth0", "hwaddr": "bc:24:11:11:22:33"},
+        ],
+    )
+    assert ip == "10.0.0.6"
+
+
+async def test_lxc_interfaces_error_keeps_config_values(hass: HomeAssistant) -> None:
+    ip, mac, _ = await _fetch_lxc(
+        hass, "running", _STATIC_NET0, aiohttp.ClientError("501 not implemented")
+    )
+    assert (ip, mac) == ("10.0.0.6", "bc:24:11:11:22:33")
+
+
+async def test_a_stopped_lxc_is_not_asked_for_its_interfaces(hass: HomeAssistant) -> None:
+    ip, _, calls = await _fetch_lxc(hass, "stopped", _STATIC_NET0, [])
+    assert ip == "10.0.0.6"
+    assert not any(url.endswith("/interfaces") for url in calls)
+
+
 async def _fetch_with(hass: HomeAssistant, json_fn, host: str = "pve.lan"):  # noqa: ANN001
     """Run fetch_proxmox_inventory against canned JSON, return the host node."""
     with patch(

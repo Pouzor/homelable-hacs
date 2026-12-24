@@ -156,6 +156,16 @@ async def test_fetch_zwave_network_timeout_names_the_option(hass: HomeAssistant)
         await zwave.fetch_zwave_network(hass, "zwave", "zwavejs2mqtt", timeout=0.05)
 
 
+async def test_fetch_zwave_network_timeout_names_the_broker_packet_limit(hass: HomeAssistant) -> None:
+    hass.config.components.add("mqtt")
+    with (
+        patch.object(zwave.mqtt, "async_subscribe", new=AsyncMock(return_value=MagicMock())),
+        patch.object(zwave.mqtt, "async_publish", new=AsyncMock()),
+        pytest.raises(TimeoutError, match="max_packet_size"),
+    ):
+        await zwave.fetch_zwave_network(hass, "zwave", "zwavejs2mqtt", timeout=0.05)
+
+
 # ─── Property builders ───────────────────────────────────────────────────────
 
 

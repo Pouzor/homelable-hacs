@@ -172,6 +172,15 @@ MQTT_TIMEOUT_HINT = (
     "raise the MQTT gateway response timeout in the Homelable integration "
     "options if your mesh is large"
 )
+# getNodes answers with every node and all of its values, so the reply grows with
+# the mesh. Mosquitto 2.1+ drops a client publishing more than 2,000,000 bytes by
+# default, which Homelable only ever sees as a timeout.
+ZWAVE_PACKET_SIZE_HINT = (
+    "If Z-Wave JS UI logs 'MQTT: Mqtt client error read ECONNRESET' and the broker "
+    "logs 'disconnected: oversize packet', the reply is larger than the broker's "
+    "max_packet_size (Mosquitto 2.1+ defaults to 2000000 bytes); raise it in the "
+    "broker configuration"
+)
 
 # Dispatcher signal for live scan events (device_discovered / device_enriched
 # / scan_phase / scan_finished / scan_cancelled). Subscribers receive a single

@@ -113,6 +113,24 @@ def test_normalize_client() -> None:
     ] == "10.0.0.9"
 
 
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        # Network 10.x: no `ip` on either client endpoint, only `last_ip`.
+        ({"last_ip": "192.168.1.60", "fixed_ip": None}, "192.168.1.60"),
+        ({"ip": "192.168.1.61", "last_ip": "192.168.1.50"}, "192.168.1.61"),
+        # A reservation left behind must not pin the client to an old address.
+        ({"last_ip": "192.168.1.62", "fixed_ip": "192.168.1.20"}, "192.168.1.62"),
+        ({"fixed_ip": "192.168.1.20"}, "192.168.1.20"),
+        ({}, None),
+    ],
+)
+def test_client_ip_prefers_ip_then_last_ip_then_fixed_ip(record: dict, expected: str | None) -> None:
+    dev = unifi.normalize_client({"mac": "aa:bb:cc:dd:ee:10", **record})
+    assert dev is not None
+    assert dev["ip"] == expected
+
+
 # ─── Client against a mocked controller ───────────────────────────────────────
 
 

@@ -1368,6 +1368,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
         edited: set[str] = set()
         for node in canvas.get("nodes", []):
             changed = node.pop("changed_facts", None)
+            cleared = node.pop("cleared_facts", None)
             # A node can never be its own parent: the panel's parent walks
             # assume an acyclic tree and the row freezes the node on the canvas.
             # Dropped rather than rejected so a canvas already carrying the bad
@@ -1408,6 +1409,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 replace_lists=not joining,
                 only_changed=True,
                 changed_fields=changed if isinstance(changed, list) else None,
+                cleared_fields=cleared if isinstance(cleared, list) else None,
             )
             if row_changed:
                 edited.add(node.get("id"))

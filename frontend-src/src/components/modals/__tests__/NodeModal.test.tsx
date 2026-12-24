@@ -467,6 +467,15 @@ describe('NodeModal', () => {
     expect((onSubmit.mock.calls[0][0] as Partial<NodeData>).parent_id).toBe('z1')
   })
 
+  it('offers a zone as a parent option for a plain node', () => {
+    renderModal({
+      initial: { ...BASE, type: 'server' },
+      parentCandidates: [{ id: 'z1', label: 'My Zone', type: 'groupRect' }],
+    })
+    const option = screen.getByRole('option', { name: 'My Zone' }) as HTMLOptionElement
+    expect(option.value).toBe('z1')
+  })
+
   it('offers a group as a parent option for a plain node', () => {
     renderModal({
       initial: { ...BASE, type: 'server' },

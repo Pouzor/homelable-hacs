@@ -179,6 +179,38 @@ async def test_a_save_without_the_link_keeps_the_one_on_record(coord) -> None:  
     assert len((await coord._get_pending())["devices"]) == 1
 
 
+async def test_repeated_saves_never_mint_a_row_for_an_identity_less_node(coord) -> None:  # noqa: ANN001
+    """The panel never learns the device_id a save assigns until it reloads."""
+    for _ in range(3):
+        await coord.save_canvas(
+            {"nodes": [{"id": "n1", "type": "switch", "label": "5-Port Switch"}], "edges": []}
+        )
+    assert len(await coord.list_pending()) == 1
+
+
+async def test_a_fact_emptied_on_the_canvas_clears_the_row(coord) -> None:  # noqa: ANN001
+    await _add_rows(coord, {"id": "pd-1", "ip": "10.0.0.5", "os": "Debian", "notes": "attic"})
+    await coord.approve_pending("pd-1")
+    canvas = await coord.get_canvas()
+    canvas["nodes"][0].update(
+        os=None, notes=None, changed_facts=["os"], cleared_facts=["os"]
+    )
+    await coord.save_canvas(canvas)
+    node = (await coord.get_canvas())["nodes"][0]
+    assert not node.get("os")
+    # A blank alone is no clear: the node may just not carry the fact.
+    assert node["notes"] == "attic"
+    assert "cleared_facts" not in coord._canvases[(await coord.list_designs())[0]["id"]]["nodes"][0]
+
+
+async def test_a_clear_never_touches_a_row_joined_by_identity(coord) -> None:  # noqa: ANN001
+    await _add_rows(coord, {"id": "pd-1", "ip": "10.0.0.5", "os": "Debian"})
+    await coord.save_canvas({"nodes": [
+        {"id": "n1", "type": "server", "label": "Box", "ip": "10.0.0.5", "cleared_facts": ["os"]},
+    ], "edges": []})
+    assert (await coord._get_pending())["devices"][0]["os"] == "Debian"
+
+
 async def test_a_new_node_drawn_on_the_canvas_gets_a_row(coord) -> None:  # noqa: ANN001
     await coord.save_canvas(
         {"nodes": [{"id": "n1", "type": "server", "label": "Box", "ip": "10.0.0.9"}], "edges": []}
