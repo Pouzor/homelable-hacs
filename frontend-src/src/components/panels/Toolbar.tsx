@@ -1,15 +1,16 @@
-import { useRef } from 'react'
-import { Save, LayoutDashboard, Download, Palette, Undo2, Redo2, HelpCircle, Table2, FileDown, Upload } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Save, LayoutDashboard, ChevronDown, Download, Palette, Undo2, Redo2, HelpCircle, Table2, FileDown, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Logo } from '@/components/ui/Logo'
 import { useCanvasStore } from '@/stores/canvasStore'
 import { useDesignStore } from '@/stores/designStore'
 import { useRackStore } from '@/rack/store'
 import { RackToolbarActions } from './RackToolbarActions'
+import type { AutoLayoutMode } from '@/utils/zoneGrouping'
 
 interface ToolbarProps {
   onSave: () => void
-  onAutoLayout: () => void
+  onAutoLayout: (mode: AutoLayoutMode) => void
   onExport: () => void
   onChangeStyle: () => void
   onUndo: () => void
@@ -70,9 +71,7 @@ export function Toolbar({ onSave, onAutoLayout, onExport, onChangeStyle, onUndo,
       {isRack && <RackToolbarActions />}
       {!isRack && (
       <>
-      <Button size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground cursor-pointer hover:bg-secondary" onClick={onAutoLayout}>
-        <LayoutDashboard size={14} /> Auto Layout
-      </Button>
+      <AutoLayoutButton onAutoLayout={onAutoLayout} />
       <Button size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground cursor-pointer hover:bg-secondary" onClick={onChangeStyle}>
         <Palette size={14} /> Style
       </Button>
@@ -118,5 +117,75 @@ export function Toolbar({ onSave, onAutoLayout, onExport, onChangeStyle, onUndo,
         <Save size={14} /> Save
       </Button>
     </header>
+  )
+}
+
+const LAYOUT_MODES: { mode: Exclude<AutoLayoutMode, 'hierarchy'>; label: string; hint: string }[] = [
+  { mode: 'type', label: 'Group by device type', hint: 'One zone per family: hardware, virtualization, IoT…' },
+  { mode: 'subnet', label: 'Group by subnet', hint: 'One zone per scan range (else per /24); devices without an IP stay loose' },
+]
+
+/**
+ * Auto Layout as a split button: the main half runs the plain hierarchy, the
+ * chevron offers the zone-grouping modes.
+ */
+function AutoLayoutButton({ onAutoLayout }: { onAutoLayout: (mode: AutoLayoutMode) => void }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (e: PointerEvent) => {
+      // composedPath, not target: outside the panel's shadow root the target is
+      // the panel itself, which would close the menu under its own click.
+      if (rootRef.current && !e.composedPath().includes(rootRef.current)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const pick = (mode: AutoLayoutMode) => {
+    setOpen(false)
+    onAutoLayout(mode)
+  }
+
+  return (
+    <div ref={rootRef} className="relative flex items-center">
+      <Button size="sm" variant="ghost" className="gap-1.5 pr-1.5 text-muted-foreground hover:text-foreground cursor-pointer hover:bg-secondary" onClick={() => pick('hierarchy')}>
+        <LayoutDashboard size={14} /> Auto Layout
+      </Button>
+      <Button
+        size="sm" variant="ghost"
+        className="px-1 text-muted-foreground hover:text-foreground cursor-pointer hover:bg-secondary"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="More layout options"
+        title="More layout options"
+      >
+        <ChevronDown size={12} />
+      </Button>
+      {open && (
+        <div role="menu" className="absolute left-0 top-full mt-1 z-50 w-64 rounded-md border border-border bg-card p-1 shadow-lg">
+          {LAYOUT_MODES.map(({ mode, label, hint }) => (
+            <button
+              key={mode}
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left cursor-pointer hover:bg-secondary"
+              onClick={() => pick(mode)}
+            >
+              <div className="text-xs text-foreground">{label}</div>
+              <div className="text-[11px] text-muted-foreground">{hint}</div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

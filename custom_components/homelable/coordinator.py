@@ -137,6 +137,19 @@ _EDITABLE_FIELDS = frozenset(
 )
 
 
+# What a duplicated row inherits: the facts two identical units share. Addresses,
+# the check target, services and the hostname describe one physical box, so they
+# stay behind: copied, they would make every import fold the twin into its source.
+_DUPLICATED_FIELDS = (
+    "os", "suggested_type", "type", "model", "vendor", "friendly_name",
+    "device_subtype", "notes", "cpu_count", "cpu_model", "ram_gb", "disk_gb",
+    "show_hardware", "check_method", "properties", "rack_faceplate_id",
+    "rack_u_height", "rack_col_span", "rack_color", "rack_text_color",
+    "rack_bay_color",
+)
+_IDENTITY_PROPERTIES = frozenset({"MAC", "IEEE", "VMID"})
+
+
 def _editable_fields(fields: dict[str, Any]) -> dict[str, Any]:
     """The subset of ``fields`` a client may write onto an inventory row."""
     return {k: v for k, v in fields.items() if k in _EDITABLE_FIELDS}
@@ -866,7 +879,10 @@ class HomelableCoordinator(DataUpdateCoordinator):
         assert self._designs is not None
         if design_id and any(d["id"] == design_id for d in self._designs):
             return design_id
-        return self._designs[0]["id"] if self._designs else None
+        # The oldest design, not the first listed: reordering the list must not
+        # change where a request that names no canvas lands.
+        oldest = min(self._designs, key=lambda d: d.get("created_at") or "", default=None)
+        return oldest["id"] if oldest else None
 
     # Node.type values that are canvas annotations rather than real devices.
     # Kept in sync with the frontend (Sidebar counts, canvasSerializer types).
@@ -985,6 +1001,21 @@ class HomelableCoordinator(DataUpdateCoordinator):
         await self._save_designs()
         await self._save_canvases()
         return design
+
+    async def reorder_designs(self, ids: list[str]) -> bool:
+        """Set the canvas list order. ``ids`` must name every design exactly once.
+
+        The Store keeps the designs as an ordered list, so the list itself is
+        the order: no position field, nothing to migrate.
+        """
+        await self._ensure_loaded()
+        assert self._designs is not None
+        by_id = {d["id"]: d for d in self._designs}
+        if len(ids) != len(by_id) or set(ids) != set(by_id):
+            return False
+        self._designs = [by_id[design_id] for design_id in ids]
+        await self._save_designs()
+        return True
 
     async def update_design(
         self,
@@ -1177,6 +1208,8 @@ class HomelableCoordinator(DataUpdateCoordinator):
                     "rack_u_height": device.get("rack_u_height"),
                     "rack_col_span": device.get("rack_col_span"),
                     "rack_color": device.get("rack_color"),
+                    "rack_text_color": device.get("rack_text_color"),
+                    "rack_bay_color": device.get("rack_bay_color"),
                     "rack_ports": [
                         p
                         for p in (device.get("rack_ports") or [])
@@ -1266,6 +1299,60 @@ class HomelableCoordinator(DataUpdateCoordinator):
         store["devices"].append(device)
         await self._save_pending()
         return device
+
+    async def duplicate_pending(self, device_id: str) -> dict[str, Any] | None:
+        """Copy an inventory row into a new, hand-made one — the second unit of
+        a redundant pair, with the same specs and front panel but no identity
+        yet. None when there is no such row."""
+        await self._ensure_loaded()
+        store = await self._get_pending()
+        source = next((d for d in store["devices"] if d.get("id") == device_id), None)
+        if source is None:
+            return None
+        name = next(
+            (
+                source[key]
+                for key in ("label", "friendly_name", "hostname", "ip", "ieee_address")
+                if source.get(key)
+            ),
+            None,
+        )
+        origin = racks.RACK_SOURCE if racks.is_rack_only(source) else "manual"
+        device = {
+            **{
+                field: copy.deepcopy(source[field])
+                for field in _DUPLICATED_FIELDS
+                if source.get(field) is not None
+            },
+            "id": f"pd-{uuid.uuid4().hex[:8]}",
+            "ip": None,
+            "mac": None,
+            "hostname": None,
+            "label": f"{name} (copy)" if name else "Device (copy)",
+            "open_ports": [],
+            "services": [],
+            "status": "pending",
+            "discovery_source": origin,
+            "discovery_sources": [origin],
+            "discovered_at": _utc_now_iso(),
+        }
+        # The importers also write an identity as a property row.
+        device["properties"] = [
+            p
+            for p in device.get("properties") or []
+            if isinstance(p, dict) and p.get("key") not in _IDENTITY_PROPERTIES
+        ]
+        if source.get("rack_ports") is not None:
+            # Fresh port ids: a cable names a port by id, so the twin's ports
+            # must never be mistaken for the source's.
+            device["rack_ports"] = [
+                {**port, "id": str(uuid.uuid4())}
+                for port in source["rack_ports"]
+                if isinstance(port, dict)
+            ]
+        store["devices"].append(device)
+        await self._save_pending()
+        return (await self._wire_rows([device]))[0]
 
     async def update_pending(
         self, device_id: str, fields: dict[str, Any]
@@ -1368,6 +1455,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
         edited: set[str] = set()
         for node in canvas.get("nodes", []):
             changed = node.pop("changed_facts", None)
+            cleared = node.pop("cleared_facts", None)
             # A node can never be its own parent: the panel's parent walks
             # assume an acyclic tree and the row freezes the node on the canvas.
             # Dropped rather than rejected so a canvas already carrying the bad
@@ -1408,6 +1496,7 @@ class HomelableCoordinator(DataUpdateCoordinator):
                 replace_lists=not joining,
                 only_changed=True,
                 changed_fields=changed if isinstance(changed, list) else None,
+                cleared_fields=cleared if isinstance(cleared, list) else None,
             )
             if row_changed:
                 edited.add(node.get("id"))

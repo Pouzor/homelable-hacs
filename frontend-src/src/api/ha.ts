@@ -89,6 +89,11 @@ export const designsApi = {
     })
     return toAxiosLike(result)
   },
+  /** Set the canvas list order; `ids` must name every design once. */
+  reorder: async (ids: string[]) => {
+    const result = await wsCall<{ ok: boolean }>('homelable/designs/reorder', { ids })
+    return toAxiosLike(result)
+  },
 }
 
 // ─── Racks (rack canvas designs) ─────────────────────────────────────────────
@@ -305,6 +310,12 @@ export const scanApi = {
       device_id: id,
       ...toDeviceWire(data),
     })
+    return toAxiosLike(result)
+  },
+  /** Copy an inventory row into a new pending one: specs, properties and front
+   *  panel carried, addresses and services left behind. */
+  duplicatePending: async (id: string) => {
+    const result = await wsCall<PendingDevice>('homelable/scan/duplicate', { device_id: id })
     return toAxiosLike(result)
   },
   restore: async (id: string) => {

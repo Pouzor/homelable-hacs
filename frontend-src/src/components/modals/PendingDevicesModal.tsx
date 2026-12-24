@@ -136,6 +136,8 @@ export function PendingDevicesModal({ open, onClose, highlightId, initialStatus 
   const [search, setSearch] = useState('')
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [typeFilter, setTypeFilter] = useState<string>('all')
+  // The copy a Duplicate just made, opened in edit mode until it is closed.
+  const [duplicatedId, setDuplicatedId] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatus)
   // Inventory shows on-canvas devices by default; toggle off to hide them.
   const [showOnCanvas, setShowOnCanvas] = useState(true)
@@ -845,7 +847,8 @@ export function PendingDevicesModal({ open, onClose, highlightId, initialStatus 
         // A fresh form per device: the grid stays mounted across card clicks.
         key={selected?.id ?? 'none'}
         device={selected}
-        onClose={() => setSelected(null)}
+        initialEditing={selected !== null && selected.id === duplicatedId}
+        onClose={() => { setSelected(null); setDuplicatedId(null) }}
         onApprove={handleApprove}
         onHide={handleHide}
         onIgnore={handleIgnore}
@@ -854,6 +857,15 @@ export function PendingDevicesModal({ open, onClose, highlightId, initialStatus 
           // position and the open detail modal keeps showing the same device.
           setDevices((prev) => prev.map((d) => (d.id === saved.id ? saved : d)))
           setSelected(saved)
+        }}
+        onDuplicated={(copy) => {
+          // Right after its source, where the user just was.
+          setDevices((prev) => {
+            const at = prev.findIndex((d) => d.id === selected?.id)
+            return at === -1 ? [...prev, copy] : [...prev.slice(0, at + 1), copy, ...prev.slice(at + 1)]
+          })
+          setDuplicatedId(copy.id)
+          setSelected(copy)
         }}
         onOpenDocumentation={
           onOpenDocumentation &&

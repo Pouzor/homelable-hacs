@@ -187,6 +187,16 @@ async def test_rack_state_survives_a_reload(hass, coord) -> None:  # noqa: ANN00
             "type",
         ),
         ({"racks": [_rack(), _rack()]}, "Duplicate rack"),
+        ({"racks": [_rack()], "devices": [_mount("m1", text_color="url(#x)")]}, "text_color"),
+        ({"racks": [_rack()], "devices": [_mount("m1", bay_color="red")]}, "bay_color"),
+        *(
+            (
+                {"racks": [_rack()], "devices": [_mount("m1"), _mount("m2", u_start=2)],
+                 "cables": [_cable("c1", "m1", "m2", label_offset_x=offset)]},
+                "label_offset_x",
+            )
+            for offset in (10_001, -10_001, float("nan"), float("inf"), "12")
+        ),
     ],
 )
 def test_clean_save_refuses_invalid_payloads(payload: dict[str, Any], reason: str) -> None:
@@ -234,6 +244,38 @@ async def test_save_writes_the_front_panel_through_to_the_inventory(coord) -> No
     assert entry["rack_col_span"] == 12
     assert entry["rack_color"] == "#abcdef"
     assert [p["id"] for p in entry["rack_ports"]] == ["m1-p1", "m1-p2"]
+
+
+async def test_plate_colours_follow_the_device_into_another_rack(coord) -> None:  # noqa: ANN001
+    await _add_inventory(coord, {"id": "pd-1", "hostname": "sw1"})
+    first, second = await _rack_design(coord, "A"), await _rack_design(coord, "B")
+    plain = {"racks": [_rack()], "devices": [_mount("m1", device_id="pd-1")]}
+    await coord.save_racks(second, plain)
+    await coord.save_racks(
+        first,
+        {"racks": [_rack()], "devices": [_mount("m1", device_id="pd-1", text_color="#FFF", bay_color="#0A0B0C")]},
+    )
+    device = (await coord.get_racks(second))["devices"][0]
+    assert (device["text_color"], device["bay_color"]) == ("#fff", "#0a0b0c")
+    item = next(i for i in await coord.rack_inventory(second) if i["id"] == "pd-1")
+    assert (item["rack_text_color"], item["rack_bay_color"]) == ("#fff", "#0a0b0c")
+
+    # Resetting them travels too.
+    await coord.save_racks(first, plain)
+    assert (await coord.get_racks(second))["devices"][0]["text_color"] is None
+
+
+async def test_cable_label_offset_round_trips(coord) -> None:  # noqa: ANN001
+    design_id = await _rack_design(coord)
+    mounts = [_mount("m1"), _mount("m2", u_start=2), _mount("m3", u_start=3), _mount("m4", u_start=4)]
+    await coord.save_racks(design_id, {"racks": [_rack()], "devices": mounts, "cables": [
+        _cable("c1", "m1", "m2", label_offset_x=40, label_offset_y=-12.5),
+        _cable("c2", "m3", "m4"),
+    ]})
+    cables = {c["id"]: c for c in (await coord.get_racks(design_id))["cables"]}
+    assert (cables["c1"]["label_offset_x"], cables["c1"]["label_offset_y"]) == (40, -12.5)
+    # A cable saved without one, as older panels do, sits on its run.
+    assert (cables["c2"]["label_offset_x"], cables["c2"]["label_offset_y"]) == (0, 0)
 
 
 async def test_another_rack_picks_up_the_inventory_plate(coord) -> None:  # noqa: ANN001

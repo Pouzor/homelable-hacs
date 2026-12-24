@@ -20,7 +20,7 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DEFAULT_MQTT_RESPONSE_TIMEOUT, MQTT_TIMEOUT_HINT
+from .const import DEFAULT_MQTT_RESPONSE_TIMEOUT, MQTT_TIMEOUT_HINT, ZWAVE_PACKET_SIZE_HINT
 from .zigbee import _find_parent_router, _mqtt_ready, merge_zigbee_properties
 
 _LOGGER = logging.getLogger(__name__)
@@ -244,7 +244,7 @@ async def fetch_zwave_network(
         except TimeoutError as exc:
             raise TimeoutError(
                 "Timed out waiting for Z-Wave JS UI getNodes response after "
-                f"{timeout:g}s — {MQTT_TIMEOUT_HINT}"
+                f"{timeout:g}s — {MQTT_TIMEOUT_HINT}. {ZWAVE_PACKET_SIZE_HINT}"
             ) from exc
     finally:
         unsub()

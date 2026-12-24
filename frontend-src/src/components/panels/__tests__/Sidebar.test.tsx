@@ -30,6 +30,9 @@ vi.mock('@/api/client', () => ({
     bulkHide: (...args: unknown[]) => mockBulkHide(...args),
   },
   subscribeScan: vi.fn().mockResolvedValue(() => {}),
+  designsApi: {
+    reorder: vi.fn().mockResolvedValue({}),
+  },
 }))
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -336,6 +339,77 @@ describe('Sidebar', () => {
     expect(screen.queryByText('Import from…', { selector: 'h2' })).not.toBeInTheDocument()
   })
 
+})
+
+// ── Canvas order ──────────────────────────────────────────────────────
+
+describe('Sidebar — canvas order', () => {
+  const d = (id: string, name: string): Design => ({
+    id, name, design_type: 'network', icon: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  })
+
+  beforeEach(async () => {
+    mockStore()
+    vi.clearAllMocks()
+    const { useDesignStore } = await import('@/stores/designStore')
+    useDesignStore.setState({
+      designs: [d('a', 'Alpha'), d('b', 'Bravo'), d('c', 'Charlie')],
+      activeDesignId: 'a',
+      loaded: true,
+    })
+  })
+
+  const order = async () => {
+    const { useDesignStore } = await import('@/stores/designStore')
+    return useDesignStore.getState().designs.map((x) => x.id)
+  }
+
+  it('disables Move up on the first canvas and Move down on the last', () => {
+    render(<Sidebar {...defaultProps} />)
+    fireEvent.click(screen.getByText('Alpha'))
+    expect(screen.getByLabelText('Move Alpha up')).toBeDisabled()
+    expect(screen.getByLabelText('Move Alpha down')).toBeEnabled()
+    expect(screen.getByLabelText('Move Charlie up')).toBeEnabled()
+    expect(screen.getByLabelText('Move Charlie down')).toBeDisabled()
+  })
+
+  it('moves a canvas and saves the whole order, keeping the switcher open', async () => {
+    const { designsApi } = await import('@/api/client')
+    render(<Sidebar {...defaultProps} />)
+    fireEvent.click(screen.getByText('Alpha'))
+    fireEvent.click(screen.getByLabelText('Move Alpha down'))
+    expect(await order()).toEqual(['b', 'a', 'c'])
+    expect(designsApi.reorder).toHaveBeenCalledWith(['b', 'a', 'c'])
+    fireEvent.click(screen.getByLabelText('Move Charlie up'))
+    expect(await order()).toEqual(['b', 'c', 'a'])
+    expect(designsApi.reorder).toHaveBeenLastCalledWith(['b', 'c', 'a'])
+  })
+
+  it('rolls the order back and warns when the save fails', async () => {
+    const { designsApi } = await import('@/api/client')
+    const { toast } = await import('sonner')
+    vi.mocked(designsApi.reorder).mockRejectedValueOnce(new Error('boom'))
+    render(<Sidebar {...defaultProps} />)
+    fireEvent.click(screen.getByText('Alpha'))
+    fireEvent.click(screen.getByLabelText('Move Bravo up'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to reorder canvases'))
+    expect(await order()).toEqual(['a', 'b', 'c'])
+  })
+
+  // Regression: in-flow (opacity-0) row actions reserved their width and truncated names.
+  it('overlays the row actions so they never take width from the canvas name', () => {
+    render(<Sidebar {...defaultProps} />)
+    fireEvent.click(screen.getByText('Alpha'))
+    const actions = screen.getAllByTestId('design-row-actions')
+    expect(actions).toHaveLength(3)
+    for (const el of actions) {
+      expect(el).toHaveClass('absolute', 'opacity-0', 'pointer-events-none', 'group-hover:opacity-100')
+      expect(el.parentElement).toHaveClass('relative')
+    }
+    expect(screen.getByLabelText('Move Alpha down').closest('[data-testid="design-row-actions"]')).not.toBeNull()
+    expect(screen.getByLabelText('Delete Alpha').closest('[data-testid="design-row-actions"]')).not.toBeNull()
+  })
 })
 
 // PendingDevicesPanel inline view + its live-scan-stream subscription were

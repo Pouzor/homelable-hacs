@@ -1,8 +1,8 @@
 import type { Node, Edge } from '@xyflow/react'
 import type { NodeData, EdgeData, Waypoint } from '@/types'
-import { normalizeHandle, clampHandles, handleId, handleCountField, type Side } from '@/utils/handleUtils'
+import { normalizeHandle, clampHandles, handleId, handleCountField, normalizePortLabels, prunePortLabels, type Side } from '@/utils/handleUtils'
 import { normalizeMarker } from '@/utils/edgeMarkers'
-import { changedFactFields, type FactsBaseline } from '@/utils/deviceFacts'
+import { changedFactFields, clearedFactFields, type FactsBaseline } from '@/utils/deviceFacts'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +41,7 @@ export interface ApiNode extends Record<string, unknown> {
   right_handles?: number
   show_port_numbers?: boolean
   text_content?: string | null
+  port_labels?: Record<string, string> | null
 }
 
 export interface ApiEdge {
@@ -127,6 +128,9 @@ export function serializeNode(
     // The row is shared, so without this the integration cannot tell an edit
     // from a stale copy and a moved node would revert someone else's change.
     changed_facts: changedFactFields(n.data, factsBaseline),
+    // Which of them it emptied. A blank never overwrites the row on its own —
+    // the node may simply not carry that fact — so a clear is said explicitly.
+    cleared_facts: clearedFactFields(n.data, factsBaseline),
     hostname: n.data.hostname ?? null,
     ip: n.data.ip ?? null,
     mac: n.data.mac ?? null,
@@ -161,6 +165,7 @@ export function serializeNode(
     right_handles: clampHandles('right', n.data.right_handles ?? 0),
     show_port_numbers: n.data.show_port_numbers ?? false,
     text_content: n.data.text_content ?? null,
+    port_labels: prunePortLabels(n.data) ?? null,
     pos_x: n.position.x,
     pos_y: n.position.y,
   }
@@ -247,6 +252,8 @@ export function deserializeApiNode(
       bottom_handles: clampHandles('bottom', n.bottom_handles ?? 1),
       left_handles: clampHandles('left', n.left_handles ?? 0),
       right_handles: clampHandles('right', n.right_handles ?? 0),
+      // The Store holds null for "no labels"; the canvas leaves the field unset.
+      port_labels: normalizePortLabels(n.port_labels),
       // Hoisted from the custom_colors stash written by serializeNode.
       collapsed: Boolean(n.custom_colors?.collapsed),
     } as unknown as NodeData,

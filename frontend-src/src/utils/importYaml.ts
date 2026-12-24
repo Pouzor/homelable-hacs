@@ -5,6 +5,7 @@ import type { YamlNode, YamlNodeConnection } from '@/types/yaml'
 import { generateUUID } from '@/utils/uuid'
 import { applyDagreLayout } from '@/utils/layout'
 import { migrateClusterHandles } from '@/utils/canvasSerializer'
+import { normalizePortLabels } from '@/utils/handleUtils'
 
 /**
  * Hardware specs as canvas properties.
@@ -136,6 +137,8 @@ export function parseYamlToCanvas(
     // node drew them from there), so minting them again would duplicate them.
     const properties = yamlProperties(yn.properties) ?? hardwareProperties(yn)
     const nodeStyle = yamlNodeStyle(yn.nodeStyle)
+    // The per-point labels, minus any entry the file mangled.
+    const portLabels = normalizePortLabels(yn.portLabels)
 
     const data: NodeData = {
       label: yn.label,
@@ -164,6 +167,9 @@ export function parseYamlToCanvas(
       ...(typeof yn.bottomHandles === 'number' ? { bottom_handles: yn.bottomHandles } : {}),
       ...(typeof yn.leftHandles === 'number' ? { left_handles: yn.leftHandles } : {}),
       ...(typeof yn.rightHandles === 'number' ? { right_handles: yn.rightHandles } : {}),
+      // Restore the port-number toggle.
+      ...(yn.showPortNumbers ? { show_port_numbers: true } : {}),
+      ...(portLabels ? { port_labels: portLabels } : {}),
     }
 
     newNodes.push({

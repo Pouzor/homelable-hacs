@@ -199,6 +199,22 @@ describe('NodeModal', () => {
     expect(screen.getByPlaceholderText('https://192.168.1.10:8443')).toBeInTheDocument()
   })
 
+  it('hides Check Target when the check method is none', () => {
+    renderModal({ initial: { ...BASE, check_method: 'none' } })
+    expect(screen.getByText('Check Method')).toBeTruthy()
+    expect(screen.queryByText('Check Target')).toBeNull()
+  })
+
+  it('hides Check Target on switching to none, restores it and its value on switching back', () => {
+    const { onSubmit } = renderModal({ initial: { ...BASE, check_target: 'http://192.168.1.10:8080' } })
+    fireEvent.change(selects()[1], { target: { value: 'none' } })
+    expect(screen.queryByText('Check Target')).toBeNull()
+    fireEvent.change(selects()[1], { target: { value: 'http' } })
+    expect((screen.getByDisplayValue('http://192.168.1.10:8080') as HTMLInputElement).value).toBe('http://192.168.1.10:8080')
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect((onSubmit.mock.calls[0][0] as Partial<NodeData>).check_target).toBe('http://192.168.1.10:8080')
+  })
+
   // ── Type selector ─────────────────────────────────────────────────────
 
   it('pre-fills type from initial', () => {
@@ -467,6 +483,15 @@ describe('NodeModal', () => {
     expect((onSubmit.mock.calls[0][0] as Partial<NodeData>).parent_id).toBe('z1')
   })
 
+  it('offers a zone as a parent option for a plain node', () => {
+    renderModal({
+      initial: { ...BASE, type: 'server' },
+      parentCandidates: [{ id: 'z1', label: 'My Zone', type: 'groupRect' }],
+    })
+    const option = screen.getByRole('option', { name: 'My Zone' }) as HTMLOptionElement
+    expect(option.value).toBe('z1')
+  })
+
   it('offers a group as a parent option for a plain node', () => {
     renderModal({
       initial: { ...BASE, type: 'server' },
@@ -616,5 +641,41 @@ describe('NodeModal', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect((onSubmit.mock.calls[0][0] as Partial<NodeData>).show_port_numbers).toBe(true)
+  })
+
+  describe('port labels', () => {
+    it('shows one field per connection point only while port numbers are on', () => {
+      renderModal({ initial: { ...BASE, top_handles: 1, bottom_handles: 7 } })
+      expect(screen.queryByLabelText('Top port 1 label')).toBeNull()
+      fireEvent.click(screen.getByLabelText('Toggle port numbers'))
+      expect(screen.getByLabelText('Top port 1 label')).toBeDefined()
+      expect(screen.getByLabelText('Bottom port 7 label')).toBeDefined()
+      expect(screen.queryByLabelText('Bottom port 8 label')).toBeNull()
+      expect(screen.queryByLabelText('Left port 1 label')).toBeNull()
+    })
+
+    it('uses the port number as the placeholder and caps the length', () => {
+      renderModal({ initial: { ...BASE, bottom_handles: 3, show_port_numbers: true } })
+      const field = screen.getByLabelText('Bottom port 3 label') as HTMLInputElement
+      expect(field.placeholder).toBe('3')
+      expect(field.maxLength).toBe(8)
+    })
+
+    it('submits the typed labels, without the blank ones', () => {
+      const { onSubmit } = renderModal({ initial: { ...BASE, bottom_handles: 7, show_port_numbers: true } })
+      fireEvent.change(screen.getByLabelText('Top port 1 label'), { target: { value: '8' } })
+      fireEvent.change(screen.getByLabelText('Bottom port 1 label'), { target: { value: '  ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+      expect((onSubmit.mock.calls[0][0] as Partial<NodeData>).port_labels).toEqual({ top: '8' })
+    })
+
+    it('pre-fills existing labels and submits undefined once they are all cleared', () => {
+      const { onSubmit } = renderModal({ initial: { ...BASE, show_port_numbers: true, port_labels: { top: '8' } } })
+      const field = screen.getByLabelText('Top port 1 label') as HTMLInputElement
+      expect(field.value).toBe('8')
+      fireEvent.change(field, { target: { value: '' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+      expect((onSubmit.mock.calls[0][0] as Partial<NodeData>).port_labels).toBeUndefined()
+    })
   })
 })

@@ -16,6 +16,7 @@ Racks, mounts and cables use the snake_case wire shape the panel's
 from __future__ import annotations
 
 import copy
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -30,6 +31,10 @@ PORT_VISIBILITIES = {"auto", "always", "hover"}
 RACK_COLUMNS = 12
 MIN_RACK_U = 1
 MAX_RACK_U = 100
+# A cable label dragged further than this from its run is lost off-canvas.
+# `MAX_LABEL_OFFSET` in frontend-src/src/rack/rackDefaults.ts.
+MAX_LABEL_OFFSET = 10_000
+_HEX_COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 
 # Discovery source of an inventory entry created from a rack canvas. Such an
 # entry describes a mount (a chassis, a patch panel, a shelf), never a host, so
@@ -123,6 +128,27 @@ def _opt_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _hex_color(value: Any, field: str) -> str | None:
+    """A `#rgb` / `#rrggbb` colour, or None for "no override".
+
+    These end up as SVG fills; anything that is not a plain hex colour is
+    refused rather than painted.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and _HEX_COLOR.fullmatch(value):
+        return value.lower()
+    raise ValueError(f"{field} must be a hex colour like #1a2b3c")
+
+
+def _label_offset(value: Any, field: str) -> float:
+    offset = _num(value, field)
+    # `not <=` also refuses NaN, which compares false to everything.
+    if not abs(offset) <= MAX_LABEL_OFFSET:
+        raise ValueError(f"{field} must be within {MAX_LABEL_OFFSET} of the cable")
+    return offset
+
+
 def _clean_rack(raw: dict[str, Any]) -> dict[str, Any]:
     rack_id = _str(raw.get("id"), "rack id")
     u_height = _int(raw.get("u_height"), "u_height", 42)
@@ -185,6 +211,9 @@ def _clean_device(raw: dict[str, Any]) -> dict[str, Any]:
         "col_span": col_span,
         "faceplate_id": _str(raw.get("faceplate_id"), "faceplate_id", "blank-1u"),
         "color": _opt_str(raw.get("color")),
+        # Label and port-bay overrides; None lets the renderer decide.
+        "text_color": _hex_color(raw.get("text_color"), "text_color"),
+        "bay_color": _hex_color(raw.get("bay_color"), "bay_color"),
         "status": _str(raw.get("status"), "status", "unknown"),
         # Anything unknown — including a missing key — is `auto`.
         "port_visibility": visibility if visibility in PORT_VISIBILITIES else "auto",
@@ -207,6 +236,9 @@ def _clean_cable(raw: dict[str, Any]) -> dict[str, Any]:
         "color": _str(raw.get("color"), "color", "#39d353"),
         "label": _opt_str(raw.get("label")),
         "label_visible": bool(raw.get("label_visible")),
+        # Annotation plate position, in canvas units from the run's midpoint.
+        "label_offset_x": _label_offset(raw.get("label_offset_x"), "label_offset_x"),
+        "label_offset_y": _label_offset(raw.get("label_offset_y"), "label_offset_y"),
         # Keep only usable records — a property with no key draws an empty badge.
         "properties": [
             p
@@ -317,6 +349,8 @@ def rack_model(entry: dict[str, Any]) -> dict[str, Any] | None:
         "u_height": entry.get("rack_u_height"),
         "col_span": entry.get("rack_col_span"),
         "color": entry.get("rack_color"),
+        "text_color": entry.get("rack_text_color"),
+        "bay_color": entry.get("rack_bay_color"),
         "ports": _clean_ports(entry.get("rack_ports")),
     }
 
@@ -344,7 +378,7 @@ def _with_model(
     Geometry is global, but a rack is not: a device grown to 4U in one rack may
     no longer fit where it sits in another. Height and width are therefore
     applied only when they still fit at the mount's own start *and* land on no
-    neighbour. The plate, its colour and its ports always are, since none of
+    neighbour. The plate, its colours and its ports always are, since none of
     them can overflow anything.
     """
     row = dict(device)
@@ -353,6 +387,8 @@ def _with_model(
     row["faceplate_id"] = model["faceplate_id"]
     row["ports"] = copy.deepcopy(model["ports"])
     row["color"] = model["color"]
+    row["text_color"] = model["text_color"]
+    row["bay_color"] = model["bay_color"]
     u_height = row["u_height"]
     if _height_fits(row["u_start"], model["u_height"], rack_u_height) and not _overlaps(
         (row["u_start"], model["u_height"], row["col_start"], row["col_span"]),
@@ -420,6 +456,8 @@ def write_through(
         patch: dict[str, Any] = {
             "rack_faceplate_id": device["faceplate_id"],
             "rack_color": device["color"],
+            "rack_text_color": device["text_color"],
+            "rack_bay_color": device["bay_color"],
             "rack_ports": copy.deepcopy(device["ports"]),
         }
         if was is None or device["u_height"] != was.get("u_height"):

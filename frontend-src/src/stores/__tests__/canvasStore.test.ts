@@ -851,6 +851,28 @@ describe('canvasStore', () => {
     expect(useCanvasStore.getState().hasUnsavedChanges).toBe(true)
   })
 
+  it('setNodePosition sets x/y and marks unsaved', () => {
+    useCanvasStore.setState({ nodes: [makeNode('n1')], hasUnsavedChanges: false })
+    useCanvasStore.getState().setNodePosition('n1', { x: 312, y: 48 })
+    const n = useCanvasStore.getState().nodes.find((x) => x.id === 'n1')!
+    expect(n.position).toEqual({ x: 312, y: 48 })
+    expect(useCanvasStore.getState().hasUnsavedChanges).toBe(true)
+  })
+
+  it('setNodePosition updates only the provided axis and accepts negatives', () => {
+    useCanvasStore.setState({ nodes: [{ ...makeNode('n1'), position: { x: 10, y: 20 } }] })
+    useCanvasStore.getState().setNodePosition('n1', { y: -75 })
+    const n = useCanvasStore.getState().nodes.find((x) => x.id === 'n1')!
+    expect(n.position).toEqual({ x: 10, y: -75 })
+  })
+
+  it('setNodePosition leaves other nodes untouched', () => {
+    const other = { ...makeNode('n2'), position: { x: 1, y: 2 } }
+    useCanvasStore.setState({ nodes: [makeNode('n1'), other] })
+    useCanvasStore.getState().setNodePosition('n1', { x: 500 })
+    expect(useCanvasStore.getState().nodes.find((x) => x.id === 'n2')).toBe(other)
+  })
+
   it('setNodeSize sets explicit width/height and marks unsaved', () => {
     useCanvasStore.setState({ nodes: [makeNode('n1')], hasUnsavedChanges: false })
     useCanvasStore.getState().setNodeSize('n1', { width: 220, height: 130 })
@@ -976,6 +998,40 @@ describe('canvasStore', () => {
     expect(clipboard[0].id).toBe('a')
   })
 
+  it('applyLayout snapshots history and can be undone', () => {
+    const { addNode, applyLayout, undo } = useCanvasStore.getState()
+    addNode(makeNode('n1'))
+    const before = useCanvasStore.getState().nodes
+    // simulate an auto-layout that moves the node
+    applyLayout([{ ...before[0], position: { x: 500, y: 500 } }], [])
+    expect(useCanvasStore.getState().nodes[0].position).toEqual({ x: 500, y: 500 })
+    expect(useCanvasStore.getState().past).toHaveLength(1)
+    undo()
+    expect(useCanvasStore.getState().nodes[0].position).toEqual({ x: 0, y: 0 })
+  })
+
+  it('applyLayout marks the canvas unsaved and clears future', () => {
+    const { addNode, snapshotHistory, undo, applyLayout } = useCanvasStore.getState()
+    addNode(makeNode('n1'))
+    snapshotHistory()
+    addNode(makeNode('n2'))
+    undo() // creates a future entry
+    expect(useCanvasStore.getState().future).toHaveLength(1)
+    applyLayout(useCanvasStore.getState().nodes, [])
+    const s = useCanvasStore.getState()
+    expect(s.hasUnsavedChanges).toBe(true)
+    expect(s.future).toHaveLength(0)
+  })
+
+  it('applyLayout keeps pending inventory edits pending', () => {
+    const node = makeNode('n1', { notes: 'old' })
+    useCanvasStore.getState().loadCanvas([node], [])
+    useCanvasStore.getState().updateNode('n1', { notes: 'new' })
+    const { factsBaseline, nodes, applyLayout } = useCanvasStore.getState()
+    applyLayout(nodes, [])
+    expect(useCanvasStore.getState().factsBaseline).toBe(factsBaseline)
+  })
+
   it('pasteNodes creates new nodes with new IDs and offset position', () => {
     const node = { ...makeNode('src'), position: { x: 100, y: 100 }, selected: true }
     useCanvasStore.setState({ nodes: [node], edges: [], clipboard: [node] })
@@ -987,6 +1043,18 @@ describe('canvasStore', () => {
     expect(pasted.position.x).toBe(150)
     expect(pasted.position.y).toBe(150)
     expect(pasted.selected).toBe(false)
+  })
+
+  it('pasteNodes drops the inventory link so a copy is its own device', () => {
+    const original = makeNode('a', { label: 'Immich', device_id: 'dev-1', ip: '10.0.0.5' })
+    useCanvasStore.setState({ nodes: [original], edges: [], clipboard: [original] })
+    useCanvasStore.getState().pasteNodes()
+    const { nodes } = useCanvasStore.getState()
+    const pasted = nodes.find((n) => n.id !== 'a')!
+    expect(pasted.data.device_id).toBeUndefined()
+    expect(pasted.data.label).toBe('Immich')
+    expect(pasted.data.ip).toBe('10.0.0.5')
+    expect(nodes.find((n) => n.id === 'a')!.data.device_id).toBe('dev-1')
   })
 
   it('pasteNodes does nothing when clipboard is empty', () => {

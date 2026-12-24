@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Check,
   Copy,
+  CopyPlus,
   Factory,
   Fingerprint,
   HeartPulse,
@@ -70,6 +71,11 @@ interface PendingDeviceModalProps {
   onIgnore: (device: PendingDevice) => void
   /** Called with the saved row after an edit, so the list can refresh in place. */
   onSaved?: (device: PendingDevice) => void
+  /** Called with the copy after a Duplicate, so the list can add it and point
+   *  this modal at it. Absent wherever there is no backend. */
+  onDuplicated?: (copy: PendingDevice) => void
+  /** Open in edit mode: a fresh copy needs its IP and MAC filled in first. */
+  initialEditing?: boolean
   /** Opens the Documentation section on this device, writing the document
    *  first if it has none (homelable #418). Absent where there is no backend. */
   onOpenDocumentation?: (deviceId: string, label: string) => void
@@ -269,8 +275,8 @@ const numeric = (v: string) => (v.trim() === '' ? null : Number(v))
  * The form is seeded from `device` once, on mount. Callers render it with
  * `key={device.id}` so pointing it at another device starts a fresh form.
  */
-export function PendingDeviceModal({ device, onClose, onApprove, onHide, onIgnore, onSaved, onOpenDocumentation }: PendingDeviceModalProps) {
-  const [editing, setEditing] = useState(false)
+export function PendingDeviceModal({ device, onClose, onApprove, onHide, onIgnore, onSaved, onDuplicated, initialEditing = false, onOpenDocumentation }: PendingDeviceModalProps) {
+  const [editing, setEditing] = useState(initialEditing)
   const [form, setForm] = useState<EditForm>(() => (device ? toForm(device) : toForm({} as PendingDevice)))
   const [properties, setProperties] = useState<NodeProperty[]>(device?.properties ?? [])
   const [services, setServices] = useState<ServiceInfo[]>(device?.services ?? [])
@@ -281,6 +287,7 @@ export function PendingDeviceModal({ device, onClose, onApprove, onHide, onIgnor
   const [rescanStarting, setRescanStarting] = useState(false)
   // The port-range dialog, opened by the Deep scan link.
   const [deepScanOpen, setDeepScanOpen] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
   const activeTheme = useThemeStore(selectCanvasTheme)
   // Kept in refs so the poll effect below doesn't restart — and lose its
   // timer — every time the parent re-renders with a new callback identity.
@@ -297,39 +304,54 @@ export function PendingDeviceModal({ device, onClose, onApprove, onHide, onIgnor
   // scan keeps going and still shows under Scan History.
   useEffect(() => {
     if (!rescanRunId || !deviceId) return
+    // `stopped`: the modal moved to another device or closed, so a result that
+    // lands now belongs to nobody. `settled`: the run has ended and is being
+    // reported, so no later tick may report it again.
     let stopped = false
+    let settled = false
     const timer = window.setInterval(async () => {
       try {
         const { data: run } = await scanApi.run(rescanRunId)
-        if (stopped || run.status === 'running') return
-        setRescanRunId(null)
-        if (run.status === 'error') {
-          toast.error(`Scan failed: ${run.error ?? 'unknown error'}`)
-          return
-        }
-        if (run.status === 'cancelled') {
-          toast.info('Scan stopped')
-          return
-        }
-        const { data: rows } = await scanApi.pending()
-        const fresh = (rows as PendingDevice[]).find((d) => d.id === deviceId)
-        if (!fresh || stopped) return
-        // Never clobber an edit in progress — the user's unsaved services win.
-        if (!editingRef.current) setServices(fresh.services ?? [])
-        useCanvasStore.getState().applyDeviceFacts(fresh.id, deviceFactsToNodeData(fresh))
-        useCanvasStore.getState().notifyScanDeviceFound()
-        onSavedRef.current?.(fresh)
-        const n = fresh.services?.length ?? 0
-        const summary = `${n} service${n !== 1 ? 's' : ''}`
-        // A done run can still carry an advisory: the sweep ran out of budget
-        // before every port range. Saying "done" flat would read as complete.
-        if (run.error) {
-          toast.warning(`Scan partial — ${summary}. ${run.error}`)
-        } else {
-          toast.success(`Scan done — ${summary}`)
+        if (stopped || settled || run.status === 'running') return
+        settled = true
+        window.clearInterval(timer)
+        // The run id is cleared last, once the result is in. Clearing
+        // it first re-rendered and ran this effect's cleanup, which set
+        // `stopped` while the fresh row was still in flight, so the result
+        // was dropped: no services, no canvas update, no toast.
+        try {
+          if (run.status === 'error') {
+            toast.error(`Scan failed: ${run.error ?? 'unknown error'}`)
+            return
+          }
+          if (run.status === 'cancelled') {
+            toast.info('Scan stopped')
+            return
+          }
+          const { data: rows } = await scanApi.pending()
+          const fresh = (rows as PendingDevice[]).find((d) => d.id === deviceId)
+          if (!fresh || stopped) return
+          // Never clobber an edit in progress — the user's unsaved services win.
+          if (!editingRef.current) setServices(fresh.services ?? [])
+          useCanvasStore.getState().applyDeviceFacts(fresh.id, deviceFactsToNodeData(fresh))
+          useCanvasStore.getState().notifyScanDeviceFound()
+          onSavedRef.current?.(fresh)
+          const n = fresh.services?.length ?? 0
+          const summary = `${n} service${n !== 1 ? 's' : ''}`
+          // A done run can still carry an advisory: the sweep ran out of budget
+          // before every port range. Saying "done" flat would read as complete.
+          if (run.error) {
+            toast.warning(`Scan partial — ${summary}. ${run.error}`)
+          } else {
+            toast.success(`Scan done — ${summary}`)
+          }
+        } finally {
+          if (!stopped) setRescanRunId(null)
         }
       } catch {
-        // Transient failure: keep polling, the run is still on the server.
+        // A failed status check is transient: the next tick asks again, the run
+        // is still on the server. A failed fetch of the result, once the run
+        // has ended, leaves the row as it was; Scan History still has the run.
       }
     }, 3000)
     return () => {
@@ -357,6 +379,20 @@ export function PendingDeviceModal({ device, onClose, onApprove, onHide, onIgnor
   const handleApprove = () => { onApprove(device) }
   const handleHide = () => { onHide(device); onClose() }
   const handleIgnore = () => { onIgnore(device); onClose() }
+
+  const handleDuplicate = async () => {
+    if (!onDuplicated || duplicating) return
+    setDuplicating(true)
+    try {
+      const res = await scanApi.duplicatePending(device.id)
+      toast.success('Device duplicated — set its addresses')
+      onDuplicated(res.data)
+    } catch {
+      toast.error('Could not duplicate device')
+    } finally {
+      setDuplicating(false)
+    }
+  }
 
   const handleCancel = () => {
     setEditing(false)
@@ -509,6 +545,18 @@ export function PendingDeviceModal({ device, onClose, onApprove, onHide, onIgnor
                     title="Open this device's documentation page"
                   >
                     <BookOpen size={13} /> Documentation
+                  </Button>
+                )}
+                {onDuplicated && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={`gap-1.5 text-primary hover:text-primary hover:bg-primary/10 ${modalStyles['modal-interactive']}`}
+                    onClick={handleDuplicate}
+                    disabled={duplicating}
+                    title="Add a copy of this device — same specs and front panel, no addresses"
+                  >
+                    {duplicating ? <Loader2 size={13} className="animate-spin" /> : <CopyPlus size={13} />} Duplicate
                   </Button>
                 )}
                 <Button

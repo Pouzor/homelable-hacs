@@ -12,7 +12,7 @@ import {
 } from '@xyflow/react'
 import type { NodeData, EdgeData, NodeType, EdgeType, NodeTypeStyle, EdgeTypeStyle, CustomStyleDef, ServiceStatus, FloorMapConfig } from '@/types'
 import { generateUUID } from '@/utils/uuid'
-import { normalizeHandle, removedHandleIds, handleCountField, sideDefault, handleId, SIDES } from '@/utils/handleUtils'
+import { normalizeHandle, removedHandleIds, handleCountField, sideDefault, handleId, prunePortLabels, SIDES } from '@/utils/handleUtils'
 import { applyOpacity } from '@/utils/colorUtils'
 import { isValidCidr, isZoneSubnetCandidate } from '@/utils/subnet'
 import {
@@ -276,6 +276,9 @@ interface CanvasState {
    * persists the new height.
    */
   growNodeHeight: (id: string, height: number) => void
+  /** Manual X/Y entry. Coordinates are React Flow's `position`: relative to the
+   *  parent for a nested node, absolute otherwise. */
+  setNodePosition: (id: string, position: { x?: number; y?: number }) => void
   editingGroupRectId: string | null
   setEditingGroupRectId: (id: string | null) => void
   editingTextId: string | null
@@ -320,6 +323,10 @@ interface CanvasState {
    */
   applyDeviceFacts: (deviceId: string, facts: Partial<NodeData>) => void
   loadCanvas: (nodes: Node<NodeData>[], edges: Edge<EdgeData>[]) => void
+  /** In-place canvas replacement (e.g. Auto Layout) that keeps undo history and
+   *  marks the canvas unsaved. loadCanvas is for switching designs: it wipes
+   *  both and takes the nodes as the saved reference. */
+  applyLayout: (nodes: Node<NodeData>[], edges: Edge<EdgeData>[]) => void
   fitViewPending: boolean
   clearFitViewPending: () => void
   /** Last pan/zoom the user was looking at. React Flow unmounts whenever the
@@ -405,7 +412,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         selected: false,
         parentId: undefined,
         extent: undefined,
-        data: { ...n.data, parent_id: undefined },
+        // A paste is a new device, not a second view of the copied one: kept,
+        // the inventory link made every copy share one row, so the last rename
+        // overwrote them all. One with an ip or mac still re-joins its row on
+        // save, by identity.
+        data: { ...n.data, parent_id: undefined, device_id: undefined },
       }))
       return {
         nodes: [...state.nodes, ...newNodes],
@@ -519,6 +530,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         // A stored height is kept on every edit (homelable #661): it acts as a
         // minimum, and BaseNode grows it through growNodeHeight when new
         // content no longer fits. Clearing it here threw away a manual resize.
+        // A shrink takes its connection points' labels with it, so a later
+        // grow does not resurrect a stale one on the new point.
+        if (updated.data.port_labels) {
+          updated.data = { ...updated.data, port_labels: prunePortLabels(updated.data) }
+        }
         if ('parent_id' in data) {
           const newParentId = data.parent_id ?? undefined
           if (!newParentId && n.parentId) {
@@ -728,6 +744,22 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       if (!node || node.height == null || target <= node.height) return state
       return { nodes: state.nodes.map((n) => n.id === id ? { ...n, height: target } : n) }
     }),
+  // Manual X/Y entry — places a node exactly, bypassing the drag snap grid.
+  // No clamp: negative coordinates are valid on an infinite canvas.
+  setNodePosition: (id, position) =>
+    set((state) => ({
+      nodes: state.nodes.map((n) => {
+        if (n.id !== id) return n
+        return {
+          ...n,
+          position: {
+            x: position.x ?? n.position.x,
+            y: position.y ?? n.position.y,
+          },
+        }
+      }),
+      hasUnsavedChanges: true,
+    })),
 
   setEditingGroupRectId: (id) => set({ editingGroupRectId: id }),
 
@@ -1119,6 +1151,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       factsBaseline: factsBaselines(nodes),
     })
   },
+
+  applyLayout: (nodes, edges) =>
+    set((state) => ({
+      // React Flow requires parents before children in the array.
+      nodes: orderParentsFirst(nodes),
+      edges,
+      past: [...state.past.slice(-49), { nodes: state.nodes, edges: state.edges }],
+      future: [],
+      hasUnsavedChanges: true,
+      selectedNodeId: null,
+      fitViewPending: true,
+    })),
 
   clearFitViewPending: () => set({ fitViewPending: false }),
 

@@ -154,6 +154,38 @@ async def test_update_unknown_design_returns_none(coord) -> None:  # noqa: ANN00
     assert await coord.update_design("nope", name="x") is None
 
 
+async def test_reorder_designs_survives_a_reload(hass, coord) -> None:  # noqa: ANN001
+    first = (await coord.list_designs())[0]["id"]
+    second = (await coord.create_design("B"))["id"]
+    third = (await coord.create_design("C"))["id"]
+
+    assert await coord.reorder_designs([third, first, second])
+
+    assert [d["id"] for d in await coord.list_designs()] == [third, first, second]
+    reloaded = HomelableCoordinator(hass, _mock_entry())
+    assert [d["id"] for d in await reloaded.list_designs()] == [third, first, second]
+
+
+async def test_reorder_refuses_a_partial_or_duplicated_order(coord) -> None:  # noqa: ANN001
+    first = (await coord.list_designs())[0]["id"]
+    second = (await coord.create_design("B"))["id"]
+    for bad in ([first], [first, first], [first, second, "ghost"], [first, second, second]):
+        assert not await coord.reorder_designs(bad)
+    assert [d["id"] for d in await coord.list_designs()] == [first, second]
+
+
+async def test_reordering_keeps_the_default_canvas(coord) -> None:  # noqa: ANN001
+    """A request naming no canvas still lands on the oldest one."""
+    first = (await coord.list_designs())[0]["id"]
+    second = (await coord.create_design("B"))["id"]
+    # Same-second creations would tie; make the ages explicit.
+    coord._designs[0]["created_at"] = "2026-01-01T00:00:00+00:00"
+    coord._designs[1]["created_at"] = "2026-02-01T00:00:00+00:00"
+    await coord.reorder_designs([second, first])
+    await coord.save_canvas({"nodes": [{"id": "n1", "type": "server", "label": "x"}], "edges": []})
+    assert [n["id"] for n in (await coord.get_canvas(first))["nodes"]] == ["n1"]
+
+
 async def test_delete_design_removes_its_canvas(coord) -> None:  # noqa: ANN001
     default = (await coord.list_designs())[0]
     second = await coord.create_design("Second")
@@ -366,6 +398,23 @@ async def test_ws_designs_create_update_delete(
     deleted = await client.receive_json()
     assert deleted["success"] is True
     assert len(await setup_ws.list_designs()) == 1
+
+
+async def test_ws_designs_reorder(hass, hass_ws_client, setup_ws) -> None:  # noqa: ANN001
+    first = (await setup_ws.list_designs())[0]["id"]
+    second = (await setup_ws.create_design("B"))["id"]
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {"id": 1, "type": "homelable/designs/reorder", "ids": [second, first]}
+    )
+    assert (await client.receive_json())["success"]
+    assert [d["id"] for d in await setup_ws.list_designs()] == [second, first]
+
+    await client.send_json({"id": 2, "type": "homelable/designs/reorder", "ids": [first]})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_order"
 
 
 async def test_ws_designs_copy(

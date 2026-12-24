@@ -8,6 +8,14 @@ const NODE_HEIGHT = 52
 
 const PEER_TYPES = new Set(['proxmox', 'switch'])
 
+// Boxes that fall back to what the canvas draws, not to the node card, when they
+// carry no explicit size. The fallbacks match the store's defaults.
+const BOX_DEFAULT_SIZE: Record<string, { w: number; h: number }> = {
+  proxmox: { w: 300, h: 200 },
+  groupRect: { w: 360, h: 240 },
+  group: { w: 360, h: 240 },
+}
+
 /**
  * Port index encoded by a bottom source handle:
  *   'bottom' → 0, 'bottom-2' → 1, 'bottom-3' → 2, ...
@@ -28,9 +36,11 @@ function handlePortIndex(handle: string | null | undefined): number {
  * have none, so fall back to the default node box.
  */
 function nodeSize(node: Node<NodeData>): { w: number; h: number } {
-  const w = node.width ?? (node.type === 'proxmox' ? 300 : NODE_WIDTH)
-  const h = node.height ?? (node.type === 'proxmox' ? 200 : NODE_HEIGHT)
-  return { w, h }
+  const box = BOX_DEFAULT_SIZE[node.type ?? '']
+  return {
+    w: node.width ?? (box ? node.measured?.width ?? box.w : NODE_WIDTH),
+    h: node.height ?? (box ? node.measured?.height ?? box.h : NODE_HEIGHT),
+  }
 }
 
 /**

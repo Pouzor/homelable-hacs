@@ -216,3 +216,14 @@ describe('AI / LLM server faceplate (port of homelable #585)', () => {
     expect(UNRACKABLE_TYPES.has('ai_server')).toBe(false)
   })
 })
+
+describe('hasPortBay', () => {
+  it('is true for plates whose sockets sit in a bay, false otherwise', async () => {
+    const { hasPortBay } = await import('../faceplates')
+    expect(hasPortBay('patch-24')).toBe(true)
+    expect(hasPortBay('switch-24')).toBe(true)
+    expect(hasPortBay('server-1u')).toBe(false)
+    expect(hasPortBay('blank-1u')).toBe(false)
+  })
+})
+

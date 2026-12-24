@@ -252,6 +252,11 @@ export interface NodeData extends Record<string, unknown> {
   right_handles?: number
   /** Show a port number (1..N) next to each connection point. */
   show_port_numbers?: boolean
+  /**
+   * Text shown in place of a connection point's number, keyed by source handle
+   * ID ('top', 'bottom-3'…). A point without one keeps its 1..N number.
+   */
+  port_labels?: Record<string, string>
   /** Text node content (type === 'text') */
   text_content?: string
 }
@@ -387,6 +392,17 @@ export interface EdgeTypeStyle {
   arrowStart: MarkerShape
   /** Default marker shape at the target end for new edges of this type. */
   arrowEnd: MarkerShape
+  /**
+   * Animation speed multiplier (0.25×–4×) for every edge of this type. Read
+   * live from the custom style, never copied onto edges. Unset = 1×.
+   */
+  animSpeed?: number
+  /**
+   * Colour of the snake / flow highlight (`#rrggbb`), independent from the
+   * line colour. Read live. Unset = follow the line colour. Basic mode
+   * replaces the line itself, so it keeps the line colour.
+   */
+  animColor?: string
 }
 
 export interface CustomStyleDef {

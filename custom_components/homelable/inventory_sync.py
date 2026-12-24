@@ -668,6 +668,7 @@ def link_facts(
     replace_lists: bool = False,
     only_changed: bool = False,
     changed_fields: list[str] | None = None,
+    cleared_fields: list[str] | None = None,
     strict_view: bool = False,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Point one node at its inventory row, creating or merging as needed.
@@ -687,6 +688,11 @@ def link_facts(
     * ``only_changed`` — drop facts already equal to the row, so a no-op save
       writes nothing at all.
 
+    ``cleared_fields`` names the scalars the sender emptied on purpose. The merge
+    never lets a blank overwrite a value, so they are cleared here, and only on
+    the row the node was already linked to: a row it joins by identity is a
+    different device as far as the sender's baseline knows.
+
     Neither narrows the node's ``display_view``: order and visibility are this
     node's own, read off the full ``facts``. The narrowing exists to protect the
     *shared* row from a stale snapshot, and a node's view has no other writer.
@@ -699,6 +705,7 @@ def link_facts(
     device = None
     if node.get("device_id"):
         device = next((d for d in devices if d.get("id") == node["device_id"]), None)
+    linked = device is not None
     if device is None:
         device = find_device_for(
             devices,
@@ -728,6 +735,10 @@ def link_facts(
         overwrite_scalars=overwrite_scalars,
         replace_lists=replace_lists,
     )
+    if linked:
+        for field in set(cleared_fields or ()) & set(DEVICE_SCALARS):
+            if _blank(facts.get(field)):
+                device[field] = None
     # Did the facts move? Measured before the source tag, which is bookkeeping:
     # it must not make a save that only moved a node read as a device edit.
     changed = device != before

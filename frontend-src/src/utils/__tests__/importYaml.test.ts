@@ -522,4 +522,29 @@ describe('parseYamlToCanvas', () => {
     expect(nodes[0].data.custom_colors).toBeUndefined()
     expect(nodes[1].data.custom_colors).toBeUndefined()
   })
+
+  it('round-trips port labels through export → import', () => {
+    const sw: Node<NodeData> = {
+      id: 'sw', type: 'switch', position: { x: 0, y: 0 },
+      data: {
+        label: 'Sw', type: 'switch', status: 'online', services: [],
+        bottom_handles: 7, show_port_numbers: true, port_labels: { top: '8', 'bottom-7': '7' },
+      },
+    }
+    const { nodes } = parseYamlToCanvas(exportCanvasToYaml([sw], []), empty, emptyEdges)
+    expect(nodes[0].data.port_labels).toEqual({ top: '8', 'bottom-7': '7' })
+  })
+
+  it('drops malformed port labels on import', () => {
+    const yamlStr = `
+- nodeType: switch
+  label: "Sw"
+  portLabels:
+    top: "8"
+    top-t: "x"
+    bottom: "   "
+`
+    const { nodes } = parseYamlToCanvas(yamlStr, empty, emptyEdges)
+    expect(nodes[0].data.port_labels).toEqual({ top: '8' })
+  })
 })
