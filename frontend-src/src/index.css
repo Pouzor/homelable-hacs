@@ -6,9 +6,23 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The dashes must march the same way as homelable-snake and homelable-flow
+   below, which both increase the offset. */
 @keyframes homelable-basic-dash {
-  from { stroke-dashoffset: 10; }
+  from { stroke-dashoffset: 0; }
+  to   { stroke-dashoffset: 10; }
+}
+
+/* Edge flow animations — CSS (not SVG SMIL) so the browser pauses them when the
+   tab is hidden. SMIL <animate> keeps running in background tabs and leaks
+   memory in Chrome over time; CSS animations do neither. */
+@keyframes homelable-snake {
+  from { stroke-dashoffset: -10000; }
   to   { stroke-dashoffset: 0; }
+}
+@keyframes homelable-flow {
+  from { stroke-dashoffset: 0; }
+  to   { stroke-dashoffset: 18; }
 }
 
 /* Disable React Flow's built-in edgeupdater entirely — HomelableEdge renders

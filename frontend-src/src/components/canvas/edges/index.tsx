@@ -15,6 +15,7 @@ import { useCanvasStore } from '@/stores/canvasStore'
 import { THEMES } from '@/utils/themes'
 import { MARKER_GEOMETRY, normalizeMarker, type NonNoneMarkerShape } from '@/utils/edgeMarkers'
 import { clampWidthMult, dashArrayFor } from '@/utils/edgeLineStyle'
+import { animDuration, resolveAnimColor } from '@/utils/edgeAnimation'
 import { buildWaypointPath, getAddWaypointHandlePosition, getWaypointLabelPosition, snap45, snap45both } from './waypointUtils'
 
 const VLAN_COLORS = ['#00d4ff', '#a855f7', '#39d353', '#ff6e00', '#e3b341', '#f85149']
@@ -321,6 +322,7 @@ export function HomelableEdge({ id, source, target, sourceHandleId, targetHandle
   }, [])
 
   const activeTheme = useThemeStore(selectCanvasTheme)
+  const customEdgeStyles = useThemeStore((s) => s.customStyle.edges)
   const theme = THEMES[activeTheme]
   const sourceType = useStore((s) => s.nodeLookup.get(source)?.type)
   const targetType = useStore((s) => s.nodeLookup.get(target)?.type)
@@ -394,7 +396,11 @@ export function HomelableEdge({ id, source, target, sourceHandleId, targetHandle
     data?.animated === 'flow' ? 'flow' :
     data?.animated === 'basic' ? 'basic' : 'none'
 
-  const animColor = customColor ?? (edgeType === 'vlan' ? getVlanColor(data?.vlan_id as number | undefined) : edgeColors[edgeType as keyof typeof edgeColors] as string)
+  // Speed and highlight colour come from the edge type's custom style, read
+  // live — they are never copied onto the edge.
+  const typeStyle = customEdgeStyles[edgeType]
+  const animSpeed = typeStyle?.animSpeed
+  const animColor = resolveAnimColor(typeStyle?.animColor) ?? customColor ?? (edgeType === 'vlan' ? getVlanColor(data?.vlan_id as number | undefined) : edgeColors[edgeType as keyof typeof edgeColors] as string)
 
   const midpoints = selected
     ? segmentMidpoints(sourceX, sourceY, waypoints, targetX, targetY, pathStyle, sourcePosition)
@@ -458,8 +464,11 @@ export function HomelableEdge({ id, source, target, sourceHandleId, targetHandle
           strokeDasharray="5"
           style={{
             pointerEvents: 'none',
-            animation: 'homelable-basic-dash 0.5s linear infinite',
-            animationDirection: sourceY <= targetY ? 'normal' : 'reverse',
+            // Direction comes from the keyframes alone (see index.css), never
+            // from the endpoints' screen positions: an edge drawn bottom-to-top
+            // marches the same way as one drawn top-to-bottom, like the snake
+            // and flow modes.
+            animation: `homelable-basic-dash ${animDuration('basic', animSpeed)} linear infinite`,
           }}
         />
       )}
@@ -472,14 +481,14 @@ export function HomelableEdge({ id, source, target, sourceHandleId, targetHandle
           strokeWidth={((style.strokeWidth as number ?? 2) + 1.5) * 2}
           strokeDasharray="20 10000"
           strokeLinecap="round"
-          style={{ pointerEvents: 'none' }}
-        >
-          {isBidirectional ? (
-            <animate attributeName="stroke-dashoffset" values="-10000;0;-10000" keyTimes="0;0.5;1" dur="20s" repeatCount="indefinite" />
-          ) : (
-            <animate attributeName="stroke-dashoffset" from="-10000" to="0" dur="10s" repeatCount="indefinite" />
-          )}
-        </path>
+          style={{
+            pointerEvents: 'none',
+            // CSS (not SMIL) so it pauses when the tab is hidden — see index.css.
+            // Bidirectional yo-yos via `alternate` (10s each way at 1× = 20s round
+            // trip, matching the old SMIL keyTimes); unidirectional loops in one direction.
+            animation: `homelable-snake ${animDuration('snake', animSpeed)} linear infinite${isBidirectional ? ' alternate' : ''}`,
+          }}
+        />
       )}
       {animMode === 'flow' && (
         <path
@@ -490,10 +499,11 @@ export function HomelableEdge({ id, source, target, sourceHandleId, targetHandle
           strokeDasharray="6 12"
           strokeLinecap="round"
           strokeOpacity={0.85}
-          style={{ pointerEvents: 'none' }}
-        >
-          <animate attributeName="stroke-dashoffset" from="0" to="18" dur="1.2s" repeatCount="indefinite" />
-        </path>
+          style={{
+            pointerEvents: 'none',
+            animation: `homelable-flow ${animDuration('flow', animSpeed)} linear infinite`,
+          }}
+        />
       )}
 
       <EdgeLabelRenderer>

@@ -392,6 +392,17 @@ export interface EdgeTypeStyle {
   arrowStart: MarkerShape
   /** Default marker shape at the target end for new edges of this type. */
   arrowEnd: MarkerShape
+  /**
+   * Animation speed multiplier (0.25×–4×) for every edge of this type. Read
+   * live from the custom style, never copied onto edges. Unset = 1×.
+   */
+  animSpeed?: number
+  /**
+   * Colour of the snake / flow highlight (`#rrggbb`), independent from the
+   * line colour. Read live. Unset = follow the line colour. Basic mode
+   * replaces the line itself, so it keeps the line colour.
+   */
+  animColor?: string
 }
 
 export interface CustomStyleDef {
