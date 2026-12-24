@@ -187,7 +187,10 @@ export function PortPositionEditor({
   }, [interactive, selectedPortId, nudge])
 
   return (
-    <div ref={stageRef} className="flex w-full flex-col items-center gap-2">
+    // `contain` keeps a zoomed plate from widening the dialog around it: the stage
+    // is measured to size the plate, so a stage that grows with its plate never
+    // stops growing.
+    <div ref={stageRef} className="flex w-full flex-col items-center gap-2 [contain:inline-size]">
       {interactive && (
         <div className="flex items-center gap-1 self-end text-[11px] text-muted-foreground">
           <button

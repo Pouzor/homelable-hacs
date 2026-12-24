@@ -186,6 +186,14 @@ describe('PortPositionEditor zoom', () => {
     expect(stageWidth()).toBeCloseTo(900, 0)
   })
 
+  it('keeps the zoomed plate from widening what is measured to size it', () => {
+    // jsdom has no layout, so this pins the containment that breaks the loop:
+    // without it the dialog grew with the plate, and the plate with the dialog.
+    draw({ fullWidth: 600 })
+    const root = screen.getByTestId('faceplate-stage').parentElement!.parentElement!
+    expect(root).toHaveClass('[contain:inline-size]')
+  })
+
   it('stops at the last step', () => {
     draw({ fullWidth: 600 })
     for (let i = 0; i < EDITOR_ZOOM_STEPS.length + 2; i++) fireEvent.click(zoomIn())

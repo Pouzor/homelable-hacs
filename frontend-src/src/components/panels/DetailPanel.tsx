@@ -489,7 +489,10 @@ function NumberPairFields({ axes, onCommit }: {
         const axis = i as 0 | 1
         return (
           <label key={a.short} className="relative block min-w-0" title={a.ariaLabel}>
-            <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground/60">
+            {/* Centred with flex: a one-axis `translate-*` has no effect in
+                the panel's Shadow DOM, where Tailwind's @property rules are
+                ignored. */}
+            <span className="pointer-events-none absolute inset-y-0 left-1.5 flex items-center text-[10px] text-muted-foreground/60">
               {a.short}
             </span>
             <Input
@@ -501,7 +504,7 @@ function NumberPairFields({ axes, onCommit }: {
               onChange={(e) => setAxis(axis, e.target.value)}
               onBlur={() => { setEditing(null); commit(axis) }}
               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
-              className="h-7 rounded-md pl-4 pr-1 text-xs md:text-xs font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="h-7 rounded-md bg-secondary pl-4 pr-1 text-xs md:text-xs font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
           </label>
         )
