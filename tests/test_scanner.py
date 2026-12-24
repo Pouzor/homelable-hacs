@@ -28,6 +28,20 @@ async def test_run_scan_invalid_cidr_raises() -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_scan_rejects_oversized_range() -> None:
+    """A mistyped prefix (/8 instead of /24) must fail fast, not exhaust memory."""
+    # Both network entry points are mocked: without the guard this fails, it never scans.
+    with (
+        patch.object(scanner, "_scan_target", AsyncMock(return_value=[])) as scan,
+        patch.object(scanner, "_mdns_discover", AsyncMock(return_value=[])) as mdns,
+        pytest.raises(ValueError, match="too large"),
+    ):
+        await scanner.run_scan(["192.168.50.0/8"])
+    scan.assert_not_called()
+    mdns.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_run_scan_returns_enriched_devices() -> None:
     """Scan output carries services + suggested_type + discovery_source."""
 
